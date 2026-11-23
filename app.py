@@ -616,6 +616,51 @@ HTML = r"""<!doctype html>
 .board-lines{left:23%;right:4%;font-size:clamp(14px,1.7vw,23px);line-height:2} .lesson-copy{margin-top:10px} #lessonExplanation{display:none}
 @media(max-width:720px){.teaching-scene{min-height:68vh;height:68vh}.boardbox{min-height:0}.teacher{width:26%}.board-lines{left:27%;right:3%;font-size:13px;line-height:1.9}.teacher-tag{font-size:9px;padding:5px 8px}}
 
+
+/* VOLTAGE EDU AI - Dedicated landscape classroom */
+body.class-immersive * {
+    visibility: hidden !important;
+}
+body.class-immersive #teachingScene,
+body.class-immersive #teachingScene *,
+body.class-immersive .board-controls,
+body.class-immersive .board-controls * {
+    visibility: visible !important;
+}
+body.class-immersive #teachingScene {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    z-index: 99999 !important;
+    border-radius: 0 !important;
+}
+body.class-immersive .board-controls {
+    position: fixed !important;
+    left: 8px !important;
+    right: 8px !important;
+    bottom: 8px !important;
+    z-index: 100001 !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    padding: 7px !important;
+    background: #071321eF !important;
+    border-radius: 12px !important;
+}
+body.class-immersive .boardbox {
+    inset: 4% 2% 17% 19% !important;
+}
+#exitImmersiveBtn {
+    display: none;
+}
+body.class-immersive #exitImmersiveBtn {
+    display: inline-flex !important;
+}
+
 /* VOLTAGE EDU AI 3 — immersive Egyptian classroom */
 .teaching-scene{height:min(76vh,820px);min-height:520px;border:1px solid #526b82;box-shadow:0 18px 45px #0008;perspective:1100px;background:linear-gradient(#182c40,#0b1726);isolation:isolate}
 .boardbox{z-index:2;inset:5% 3% 10% 15%;border:12px solid #8b6845!important;border-radius:8px!important;box-shadow:inset 0 0 0 3px #d4b27b,0 12px 24px #0008!important;background:linear-gradient(135deg,#123d38,#082a27)!important}
@@ -666,7 +711,7 @@ body.class-immersive .board-lines{font-size:clamp(18px,2.3vw,32px)}
 <body><div class="app"><aside class="sidebar" id="sidebar"><div class="brand"><div class="logo">V</div><div><b>VOLTAGE EDU AI</b><small>SMART LEARNING SYSTEM</small></div></div><div><div class="nav-label">القائمة الرئيسية</div><nav class="nav"><button class="active" data-page="home"><span class="ico">⌂</span>الرئيسية</button><button data-page="classroom"><span class="ico">▣</span>الفصل الذكي</button><button data-page="library"><span class="ico">▤</span>مكتبة الكتب</button><button data-page="practice"><span class="ico">✎</span>تدريب فردي</button><button data-page="exams"><span class="ico">▦</span>الامتحانات</button><button data-page="progress"><span class="ico">◫</span>متابعة المستوى</button><button data-page="settings"><span class="ico">⚙</span>الإعدادات</button></nav></div><div class="side-bottom"><b>مستر VOLTAGE</b><p>شرح تفاعلي، سبورة ذكية، أسئلة متدرجة، ومتابعة مستواك خطوة بخطوة.</p><small id="sideStudent" class="success">أهلاً بالطالبة</small></div></aside>
 <main class="main"><div class="topbar"><div style="display:flex;align-items:center;gap:10px"><button class="btn ghost menu-toggle" onclick="toggleMenu()">☰</button><div><h1 id="pageTitle">لوحة التحكم</h1><p id="pageSub">مساحتك التعليمية الذكية — افهمي الفكرة ثم أتقنيها</p></div></div><div class="status" id="connection">● فحص الاتصال</div></div>
 <section class="page active" id="home"><div class="hero"><div><div class="eyebrow">YOUR AI PERSONAL TEACHER</div><h2>اتعلمي بعمق.. وراقبي تطورك.</h2><p>ابدئي حصة كاملة مع مدرس روبوت ثلاثي الأبعاد، يشرح على السبورة بالقلم، ويتوقف ليسألك ويتابع إجاباتك. ارفعي كتابك لتحويل أفكاره إلى دروس وأسئلة.</p></div><div class="hero-mark">VOLTAGE</div></div><div class="cards"><div class="stat"><span>متوسط نتائجك</span><b id="statAverage">0%</b></div><div class="stat"><span>الامتحانات المنتهية</span><b id="statExams">0</b></div><div class="stat"><span>الرسائل التعليمية</span><b id="statChats">0</b></div><div class="stat"><span>الكتب المرفوعة</span><b id="statBooks">0</b></div></div><div class="grid2"><div class="card"><h3>ابدئي التعلم الآن</h3><div class="field"><label>اختاري المادة</label><select id="homeSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>اسم الدرس أو الوحدة</label><input id="homeLesson" placeholder="مثال: اسم الدرس من كتاب المدرسة"></div><div class="field"><label>مصدر الشرح (اختياري)</label><select id="homePdf"><option value="">بدون كتاب مرفوع</option></select></div><button class="btn" style="width:100%" onclick="startLessonFromHome()">ابدأ الحصة التفاعلية ←</button><p class="muted">الحصة تتكون من مراحل متعددة، وكل مرحلة تنتهي بسؤال فهم قبل الانتقال للي بعدها.</p></div><div class="card"><h3>اختصارات سريعة</h3><div class="quick"><button onclick="go('library')"><b>📚 مكتبة الكتب</b><small>ارفعي PDF وحللي أفكاره</small></button><button onclick="go('practice')"><b>🧠 تدريب فردي</b><small>أسئلة بمستويات مختلفة</small></button><button onclick="go('exams')"><b>📝 امتحانات متتابعة</b><small>ابدئي المستوى الأول</small></button><button onclick="go('progress')"><b>📈 مستواي</b><small>الدرجات ونقاط القوة</small></button></div></div></div></section>
-<section class="page" id="classroom"><div class="classroom"><div class="stage"><div class="stage-head"><b id="classTitle">قاعة الشرح التفاعلية</b><small id="segmentCounter">لم تبدأ الحصة بعد</small></div><div class="teaching-scene" id="teachingScene"><div class="prep-overlay hide" id="prepOverlay"><div class="prep-card"><div class="prep-spinner"></div><b>المستر بيجهّز الحصة</b><strong id="prepCountdown">5</strong><span id="prepStatus">بنرتّب الشرح والأمثلة على السبورة...</span></div></div><div class="teacher" id="teacher"><div class="teacher-tag">مستر VOLTAGE • مدرسك الذكي</div></div><div class="boardbox"><div class="board-title"><span>VOLTAGE SMART BOARD</span><span id="boardTitle">السبورة جاهزة</span></div><div class="board-lines" id="boardLines">سيكتب المستر هنا خطوات الشرح والمعادلات بالتدريج...</div></div><div id="robot3d" aria-label="مدرس ثلاثي الأبعاد يكتب على السبورة"></div></div><div class="board-controls"><button class="btn" onclick="enterImmersiveClass()">⛶ تكبير الفصل</button><button class="btn secondary" onclick="pauseBoard()">إيقاف / استكمال السبورة</button><button class="btn secondary" onclick="replayBoard()">إعادة الكتابة</button><button class="btn secondary" onclick="toggleSpeech()" id="speechToggle">🔊 الصوت يعمل</button><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="lesson-copy"><h3 id="segmentTitle">ابدئي حصة جديدة من الرئيسية</h3><div class="prose hide" id="lessonExplanation">بعد بدء الحصة سيظهر الشرح التفصيلي هنا.</div><div class="notice hide" id="exampleBox"></div><div class="row" style="margin-top:12px"><button class="btn" id="nextSegmentBtn" onclick="nextSegment()" disabled>المرحلة التالية ←</button><button class="btn secondary hide" id="expandLessonBtn" onclick="expandLesson()">مزيد من الشرح والتدريبات</button><button class="btn secondary" onclick="go('home')">إنهاء والعودة للرئيسية</button></div></div></div><aside class="card"><h3>خطة الحصة</h3><div class="muted" id="coverageNote">ابدئي الحصة لعرض خريطة الأهداف والمراحل.</div><div id="objectives" class="tablelist" style="margin-top:10px"></div><hr style="border-color:#263d5b;margin:15px 0"><h3>إعداد حصة جديدة</h3><div class="field"><label>المادة</label><select id="classSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس</label><input id="classLesson" placeholder="اسم الدرس بالتحديد"></div><div class="field"><label>الكتاب المرتبط</label><select id="classPdf"><option value="">بدون كتاب</option></select></div><button class="btn" style="width:100%" id="startLessonBtn" onclick="startLesson()">ابدأ الشرح الآن</button><p class="muted">ملاحظة: لو عايزة مطابقة دقيقة للمنهج، ارفعي كتاب الوزارة أو حددي الجزء المطلوب.</p></aside></div></section>
+<section class="page" id="classroom"><div class="classroom"><div class="stage"><div class="stage-head"><b id="classTitle">قاعة الشرح التفاعلية</b><small id="segmentCounter">لم تبدأ الحصة بعد</small></div><div class="teaching-scene" id="teachingScene"><div class="prep-overlay hide" id="prepOverlay"><div class="prep-card"><div class="prep-spinner"></div><b>المستر بيجهّز الحصة</b><strong id="prepCountdown">5</strong><span id="prepStatus">بنرتّب الشرح والأمثلة على السبورة...</span></div></div><div class="teacher" id="teacher"><div class="teacher-tag">مستر VOLTAGE • مدرسك الذكي</div></div><div class="boardbox"><div class="board-title"><span>VOLTAGE SMART BOARD</span><span id="boardTitle">السبورة جاهزة</span></div><div class="board-lines" id="boardLines">سيكتب المستر هنا خطوات الشرح والمعادلات بالتدريج...</div></div><div id="robot3d" aria-label="مدرس ثلاثي الأبعاد يكتب على السبورة"></div></div><div class="board-controls"><button class="btn" onclick="enterImmersiveClass()">⛶ تكبير الفصل</button><button class="btn secondary" id="exitImmersiveBtn" onclick="exitImmersiveClass()">✕ خروج</button><button class="btn secondary" onclick="pauseBoard()">إيقاف / استكمال السبورة</button><button class="btn secondary" onclick="replayBoard()">إعادة الكتابة</button><button class="btn secondary" onclick="toggleSpeech()" id="speechToggle">🔊 الصوت يعمل</button><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="lesson-copy"><h3 id="segmentTitle">ابدئي حصة جديدة من الرئيسية</h3><div class="prose hide" id="lessonExplanation">بعد بدء الحصة سيظهر الشرح التفصيلي هنا.</div><div class="notice hide" id="exampleBox"></div><div class="row" style="margin-top:12px"><button class="btn" id="nextSegmentBtn" onclick="nextSegment()" disabled>المرحلة التالية ←</button><button class="btn secondary hide" id="expandLessonBtn" onclick="expandLesson()">مزيد من الشرح والتدريبات</button><button class="btn secondary" onclick="go('home')">إنهاء والعودة للرئيسية</button></div></div></div><aside class="card"><h3>خطة الحصة</h3><div class="muted" id="coverageNote">ابدئي الحصة لعرض خريطة الأهداف والمراحل.</div><div id="objectives" class="tablelist" style="margin-top:10px"></div><hr style="border-color:#263d5b;margin:15px 0"><h3>إعداد حصة جديدة</h3><div class="field"><label>المادة</label><select id="classSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس</label><input id="classLesson" placeholder="اسم الدرس بالتحديد"></div><div class="field"><label>الكتاب المرتبط</label><select id="classPdf"><option value="">بدون كتاب</option></select></div><button class="btn" style="width:100%" id="startLessonBtn" onclick="startLesson()">ابدأ الشرح الآن</button><p class="muted">ملاحظة: لو عايزة مطابقة دقيقة للمنهج، ارفعي كتاب الوزارة أو حددي الجزء المطلوب.</p></aside></div></section>
 <section class="page" id="library"><div class="grid2"><div class="card"><h3>مكتبة الكتب والمصادر</h3><p class="muted">ارفعي كتاب PDF نصّي. هنستخرج النص المتاح، ونحلل الأفكار المستقلة ونرتبها. الملفات المصورة التي لا تحتوي طبقة نص تحتاج OCR غير متوفر في هذه النسخة.</p><div class="field"><label>اختيار ملف PDF</label><input type="file" id="pdfFile" accept="application/pdf"></div><button class="btn" id="uploadBtn" onclick="uploadPdf()">رفع الكتاب إلى المكتبة</button><div class="notice" id="uploadStatus">لم يتم رفع ملف بعد.</div><h3 style="margin-top:20px">كتبك المحفوظة</h3><div id="bookList" class="tablelist">لا توجد كتب.</div></div><div class="card"><h3>تحليل أفكار الكتاب</h3><p class="muted">بعد اختيار كتاب، اضغطي تحليل الأفكار. لكل فكرة تقدري تفتحي درس مستقل فيه شرح وسؤالان محلولان ثم سؤال تحليه بنفسك.</p><div class="field"><label>الكتاب المراد تحليله</label><select id="analyzePdf"><option value="">اختاري كتاباً</option></select></div><button class="btn" id="analyzeBtn" onclick="analyzeBook()">حلّل أفكار الكتاب</button><div id="analysisNote" class="notice">ستظهر هنا ملاحظات حدود التحليل.</div><div id="ideaList"></div></div></div><div class="card hide" id="ideaLesson" style="margin-top:14px"><div class="stage-head"><h3 id="ideaTitle">شرح الفكرة</h3><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="teaching-scene"><div class="teacher" id="ideaTeacher"><div class="fallback-robot"><div class="robot-css"><div class="r-head"><div class="r-face"><i></i><i></i></div></div><div class="r-body"></div><div class="r-arm"><div class="r-pen"></div></div></div></div><div class="teacher-tag">مستر VOLTAGE</div></div><div class="boardbox"><div class="board-title"><span>SMART BOARD</span><span>شرح فكرة الكتاب</span></div><div class="board-lines" id="ideaBoard"></div></div></div><div class="prose" id="ideaExplanation" style="margin-top:10px"></div><div id="ideaQuestions"></div><div class="checkpoint"><h4>سؤال تحليه بنفسك</h4><div id="ideaPractice"></div><button class="btn" onclick="checkIdeaPractice()">صحّح إجابتي</button><div id="ideaPracticeFeedback" class="feedback"></div></div></div></section>
 <section class="page" id="practice"><div class="grid2"><div class="card"><h3>التدريب الفردي</h3><div class="field"><label>المادة</label><select id="practiceSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس أو الفكرة</label><input id="practiceLesson" placeholder="حددي الموضوع"></div><div class="field"><label>المستوى</label><select id="practiceLevel"><option>متوسط</option><option>صعب</option><option>صعب جداً مع أسئلة تفكير عليا</option></select></div><button class="btn" onclick="makePractice()">أنشئ تدريباً جديداً</button><div class="notice">التدريب يتم إنشاؤه من جديد في كل مرة، وتظهر الإجابة والتفسير بعد التسليم.</div></div><div class="card"><h3>مساحة حل التدريب</h3><div id="practiceArea" class="muted">اختاري المادة والموضوع ثم أنشئي التدريب.</div></div></div></section>
 <section class="page" id="exams"><div class="grid2"><div class="card"><h3>نظام الامتحانات المتتابعة</h3><p class="muted">ابدئي بالمستوى الأول. بعد التصحيح تظهر نتيجة الاختبار وزر الانتقال للمستوى التالي. كل نتيجة تُحفظ في سجل التقدم.</p><div class="field"><label>المادة</label><select id="examSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>نطاق الامتحان</label><input id="examLesson" placeholder="درس محدد أو مراجعة عامة"></div><div class="field"><label>عدد الأسئلة</label><select id="examCount"><option>5</option><option selected>10</option><option>15</option><option>20</option></select></div><div class="notice" id="examLevelNote">المستوى الحالي: الأول — تأسيس وقياس فهم.</div><button class="btn" id="makeExamBtn" onclick="makeExam()">ابدأ الامتحان الأول</button></div><div class="card"><h3>ورقة الامتحان والتصحيح</h3><div id="examArea" class="muted">ستظهر الأسئلة هنا.</div></div></div></section>
@@ -679,7 +724,137 @@ const names={home:'لوحة التحكم',classroom:'الفصل الذكي',libr
 function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===page));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));$('pageTitle').textContent=names[page]||'VOLTAGE EDU AI';$('pageSub').textContent=page==='classroom'?'مدرسك يشرح ويكتب ويسألك قبل الانتقال':'مساحتك التعليمية الذكية';$('sidebar').classList.remove('open');if(page==='progress')loadProgress();if(page==='library')loadBooks();if(page==='classroom')requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')))}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));function toggleMenu(){$('sidebar').classList.toggle('open')}
 async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||'حدث خطأ في الاتصال');return d}
-function say(text){if(!voiceEnabled||!('speechSynthesis'in window)||!text)return;stopSpeech();lastSpeech=text;const sentences=text.match(/[^.!؟\n]+[.!؟]?/g)||[text];let chunks=[],buf='';for(const s of sentences){if((buf+s).length>650&&buf){chunks.push(buf);buf=''}buf+=s+' ';}if(buf)chunks.push(buf);let i=0;const next=()=>{if(i>=chunks.length){$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking');return}const u=new SpeechSynthesisUtterance(chunks[i++]);u.lang='ar-EG';u.rate=.9;u.pitch=1.02;const vs=speechSynthesis.getVoices();const v=vs.find(x=>x.lang&&x.lang.toLowerCase()==='ar-eg')||vs.find(x=>x.lang&&x.lang.toLowerCase().startsWith('ar'));if(v)u.voice=v;u.onstart=()=>{$('teacher')?.classList.add('talking');$('ideaTeacher')?.classList.add('talking');window.__voltageTeacherMode='explaining'};u.onend=next;u.onerror=next;speechSynthesis.speak(u)};next()}
+
+// VOLTAGE EDU AI - Native Android speech adapter
+if (window.VoltageAndroid) {
+    (() => {
+        let sequence = 0;
+        const utterances = new Map();
+        let current = null;
+        let speaking = false;
+        let paused = false;
+
+        class AndroidUtterance {
+            constructor(text) {
+                this.text = String(text || "");
+                this.lang = "ar-EG";
+                this.rate = 1;
+                this.pitch = 1;
+                this.voice = null;
+                this.onstart = null;
+                this.onend = null;
+                this.onerror = null;
+                this.onboundary = null;
+            }
+        }
+
+        const adapter = {
+            speaking: false,
+            paused: false,
+            pending: false,
+
+            getVoices() {
+                return [{lang: "ar-EG", name: "Android Arabic"}];
+            },
+
+            speak(utterance) {
+                const id = ++sequence;
+                utterances.set(id, utterance);
+                current = id;
+                speaking = true;
+                paused = false;
+                this.speaking = true;
+                this.paused = false;
+                this.pending = false;
+                window.VoltageAndroid.speak(utterance.text, id);
+            },
+
+            cancel() {
+                window.VoltageAndroid.stopSpeech();
+                utterances.clear();
+                current = null;
+                speaking = false;
+                paused = false;
+                this.speaking = false;
+                this.paused = false;
+            },
+
+            pause() {
+                if (!speaking || paused) return;
+                paused = true;
+                this.paused = true;
+                window.__voltageNativeSpeaking = false;
+                window.VoltageAndroid.pauseSpeech();
+            },
+
+            resume() {
+                if (!paused) return;
+                paused = false;
+                this.paused = false;
+                window.VoltageAndroid.resumeSpeech();
+            }
+        };
+
+        window.__voltageAndroidSpeechStart = id => {
+            const u = utterances.get(id);
+            if (!u) return;
+            speaking = true;
+            window.__voltageNativeSpeaking = true;
+            adapter.speaking = true;
+            if (typeof u.onstart === "function") u.onstart();
+        };
+
+        window.__voltageAndroidSpeechBoundary = (id, position) => {
+            const u = utterances.get(id);
+            if (!u || typeof u.onboundary !== "function") return;
+            u.onboundary({name: "word", charIndex: position});
+        };
+
+        window.__voltageAndroidSpeechDone = id => {
+            const u = utterances.get(id);
+            if (!u) return;
+            utterances.delete(id);
+            if (current === id) {
+                current = null;
+                speaking = false;
+                window.__voltageNativeSpeaking = false;
+                adapter.speaking = false;
+            }
+            if (typeof u.onend === "function") u.onend();
+        };
+
+        window.__voltageAndroidSpeechError = id => {
+            const u = utterances.get(id);
+            if (!u) return;
+            utterances.delete(id);
+            if (current === id) {
+                current = null;
+                speaking = false;
+                window.__voltageNativeSpeaking = false;
+                adapter.speaking = false;
+            }
+            if (typeof u.onerror === "function") u.onerror();
+        };
+
+        try {
+            Object.defineProperty(window, "SpeechSynthesisUtterance", {
+                configurable: true,
+                writable: true,
+                value: AndroidUtterance
+            });
+
+            Object.defineProperty(window, "speechSynthesis", {
+                configurable: true,
+                writable: true,
+                value: adapter
+            });
+        } catch (e) {
+            console.error("Android speech adapter error:", e);
+        }
+    })();
+}
+
+function say(text){if(!voiceEnabled||!('speechSynthesis'in window)||!text)return;stopSpeech();lastSpeech=text;const sentences=text.match(/[^.!؟\n]+[.!؟]?/g)||[text];let chunks=[],buf='';for(const s of sentences){if((buf+s).length>650&&buf){chunks.push(buf);buf=''}buf+=s+' ';}if(buf)chunks.push(buf);let i=0;const next=()=>{if(i>=chunks.length){$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking');return}const u=new SpeechSynthesisUtterance(chunks[i++]);u.lang='ar-EG';u.rate=.9;u.pitch=1.02;const vs=speechSynthesis.getVoices();const v=vs.find(x=>x.lang&&x.lang.toLowerCase()==='ar-eg')||vs.find(x=>x.lang&&x.lang.toLowerCase().startsWith('ar'));if(v)u.voice=v;u.onstart=()=>{$('teacher')?.classList.add('talking');$('ideaTeacher')?.classList.add('talking');setTeacherMode('explaining')};u.onend=next;u.onerror=next;speechSynthesis.speak(u)};next()}
 function stopSpeech(){if('speechSynthesis'in window)speechSynthesis.cancel();if(typeof boardRunToken!=='undefined')boardRunToken++;clearTimeout(boardTimer);window.__voltageWriting=false;window.__voltageTeacherMode='idle';$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking')}
 function toggleSpeech(){voiceEnabled=!voiceEnabled;$('speechToggle').textContent=voiceEnabled?'🔊 الصوت يعمل':'🔇 الصوت متوقف';if(!voiceEnabled)stopSpeech()}
 function paintBoard(lines,title,host='boardLines'){clearTimeout(boardTimer);boardQueue=[title||'',...(lines||[])].filter(Boolean);boardPaused=false;$(host).textContent='';if(host==='boardLines')$('boardTitle').textContent=title||'شرح الدرس';writeBoard(host)}
@@ -827,7 +1002,7 @@ function typeBoardTextWithSpeech(text,target,runId){
 async function moveTeacherToBoard(runId){
  if(runId!==boardRunToken)return;
  setTeacherMode('moving');
- await waitMs(260);
+ await waitMs(720);
  if(runId===boardRunToken)setTeacherMode('writing');
 }
 async function writeBoardLine(text,runId,choiceIndex=null){
@@ -1023,52 +1198,154 @@ function initRobot(){
    teacherBaseX=-halfWidth+.93;
    teacher.position.set(teacherBaseX,.02,0);
   }
-  resize();window.addEventListener('resize',resize);
-  let t=0;function frame(){
-   requestAnimationFrame(frame);t+=.025;
-   const mode=window.__voltageTeacherMode||'idle';
-   const writing=mode==='writing',talking=mode==='explaining',walking=mode==='moving';
-   const penProgress=Number(window.__voltagePenProgress||0);
-   teacher.position.x=teacherBaseX+(walking?.18*Math.sin(t*5):writing?.045*Math.sin(t*2):Math.sin(t*.65)*.035);
-   teacher.position.y=.015+Math.sin(t*(walking?5:1.7))*(walking?.055:.025);
-   teacher.rotation.y=writing?.34+Math.sin(t*.8)*.035:talking?.10+Math.sin(t*.9)*.07:walking?.12:Math.sin(t*.45)*.06;
-   teacher.rotation.z=walking?Math.sin(t*5)*.035:talking?Math.sin(t*2.1)*.018:0;
-   headGroup.rotation.y=writing?.22:talking?.12+Math.sin(t*1.8)*.07:0;
-   headGroup.rotation.x=talking?Math.sin(t*2.8)*.025:writing?-.035:0;
-   legs.forEach((leg,i)=>{
-    const phase=t*5+i*Math.PI;
-    leg.hip.rotation.x=walking?Math.sin(phase)*.42:(writing?Math.sin(t*5+i*Math.PI)*.025:Math.sin(t*1.7+i*Math.PI)*.035);
-    leg.hip.rotation.z=walking?Math.sin(phase)*.06:Math.sin(t*1.4+i*Math.PI)*.018;
-   });
-   jaw.scale.y=talking||writing?(.025+Math.abs(Math.sin(t*9))*.045):.018;
-   if(writing){
-    rightArm.shoulder.rotation.z=1.00+Math.sin(t*6.5)*.075;
-    rightArm.shoulder.rotation.y=-.12+(penProgress-.5)*.42;
-    rightArm.elbow.rotation.z=-.28+Math.sin(t*9)*.12;
-    rightArm.shoulder.rotation.x=-.24;
-    rightArm.elbow.rotation.x=-.18+Math.sin(t*10)*.05;
-   }else if(talking){
-    rightArm.shoulder.rotation.z=.18+Math.sin(t*3.1)*.20;
-    rightArm.shoulder.rotation.y=.04;
-    rightArm.elbow.rotation.z=-.38+Math.sin(t*2.4)*.12;
-    rightArm.shoulder.rotation.x=-.08;
-    rightArm.elbow.rotation.x=-.08;
-   }else if(walking){
-    rightArm.shoulder.rotation.z=.12+Math.sin(t*5)*.10;
-    rightArm.shoulder.rotation.y=0;
-    rightArm.elbow.rotation.z=-.18;
-    rightArm.shoulder.rotation.x=0;
-   }else{
-    rightArm.shoulder.rotation.z=.08+Math.sin(t)*.025;
-    rightArm.shoulder.rotation.y=0;
-    rightArm.elbow.rotation.z=-.12;rightArm.shoulder.rotation.x=0;
-   }
-   leftArm.shoulder.rotation.z=talking?-.20+Math.sin(t*3)*.22:walking?-.08+Math.sin(t*5+Math.PI)*.14:-.12+Math.sin(t*.8)*.025;
-   leftArm.shoulder.rotation.x=talking?-.10:0;
-   leftArm.elbow.rotation.z=talking?-.20+Math.sin(t*2.5)*.10:-.08;
-   renderer.render(scene,camera);
+  
+resize();window.addEventListener('resize',resize);
+
+let t=0,lastFrame=0;
+
+function frame(now=performance.now()){
+  requestAnimationFrame(frame);
+
+  const dt=lastFrame ? Math.min((now-lastFrame)/1000,.05) : .016;
+  lastFrame=now;
+  t+=dt;
+
+  const mode=window.__voltageTeacherMode||'idle';
+  const writing=mode==='writing';
+  const talking=mode==='explaining';
+  const walking=mode==='moving';
+
+  const penProgress=Math.max(0,Math.min(1,
+    Number(window.__voltagePenProgress||0)
+  ));
+
+  const blend=1-Math.exp(-7.5*dt);
+  const ease=(obj,axis,value,speed=8)=>{
+    obj.rotation[axis]+=(value-obj.rotation[axis])*
+      (1-Math.exp(-speed*dt));
+  };
+
+  // انتقال حقيقي وناعم بين مكان الوقوف ومكان الكتابة
+  const boardOffset=Math.min(.62,Math.max(.28,camera.aspect*.28));
+  const targetX=teacherBaseX+((walking||writing)?boardOffset:0);
+
+  teacher.position.x+=(targetX-teacher.position.x)*blend;
+
+  const bob=walking
+    ? Math.abs(Math.sin(t*7))*.055
+    : .015+Math.sin(t*1.8)*.012;
+
+  teacher.position.y+=(bob-teacher.position.y)*blend;
+
+  // اتجاه الجسم
+  const bodyTurn=writing?.48:walking?.32:talking?.015:0;
+  ease(teacher,'rotation','rotation',1);
+  teacher.rotation.y+=(bodyTurn+Math.sin(t*1.1)*.018-
+    teacher.rotation.y)*blend;
+
+  const bodyLean=walking
+    ? Math.sin(t*7)*.035
+    : writing?-.025:talking?Math.sin(t*2)*.012:0;
+
+  teacher.rotation.z+=(bodyLean-teacher.rotation.z)*blend;
+
+  // حركة الرأس والنظر
+  const headTurn=writing?.24:walking?.18:
+    talking?Math.sin(t*1.5)*.075:Math.sin(t*.65)*.025;
+
+  headGroup.rotation.y+=(headTurn-headGroup.rotation.y)*blend;
+
+  const headNod=writing?-.045:
+    talking?Math.sin(t*2.8)*.035:Math.sin(t*1.2)*.012;
+
+  headGroup.rotation.x+=(headNod-headGroup.rotation.x)*blend;
+
+  // خطوات المشي
+  legs.forEach((leg,i)=>{
+    const phase=t*7+i*Math.PI;
+
+    const step=walking?Math.sin(phase)*.38:
+      writing?Math.sin(t*2+i*Math.PI)*.018:
+      Math.sin(t*1.5+i*Math.PI)*.025;
+
+    const sway=walking?Math.sin(phase)*.055:
+      Math.sin(t*1.2+i*Math.PI)*.012;
+
+    leg.hip.rotation.x+=(step-leg.hip.rotation.x)*blend;
+    leg.hip.rotation.z+=(sway-leg.hip.rotation.z)*blend;
+  });
+
+  // الفم مرتبط بحالة الصوت الفعلية
+  const speech=window.speechSynthesis;
+  const speaking=!!(
+    (speech&&speech.speaking&&!speech.paused) ||
+    window.__voltageNativeSpeaking
+);
+  const mouthTarget=speaking
+    ? .025+Math.abs(Math.sin(t*17))* .055
+    : .018;
+
+  jaw.scale.y+=(mouthTarget-jaw.scale.y)*
+    (1-Math.exp(-16*dt));
+
+  // الذراع اليمنى: القلم والكتابة
+  let rightZ,rightY,rightX,elbowZ,elbowX;
+
+  if(writing){
+    rightZ=.98+Math.sin(t*5)*.035;
+    rightY=-.12+(penProgress-.5)*.42;
+    rightX=-.24;
+    elbowZ=-.32+Math.sin(t*7)*.045;
+    elbowX=-.16+Math.sin(t*5)*.025;
+  }else if(talking){
+    rightZ=.24+Math.sin(t*3.2)*.22;
+    rightY=.04;
+    rightX=-.08;
+    elbowZ=-.34+Math.sin(t*2.5)*.13;
+    elbowX=-.08;
+  }else if(walking){
+    rightZ=.12+Math.sin(t*7)*.12;
+    rightY=0;
+    rightX=0;
+    elbowZ=-.18;
+    elbowX=0;
+  }else{
+    rightZ=.08+Math.sin(t*1.1)*.025;
+    rightY=0;
+    rightX=0;
+    elbowZ=-.12;
+    elbowX=0;
   }
-  frame();
+
+  ease(rightArm.shoulder,'z',rightZ,10);
+  ease(rightArm.shoulder,'y',rightY,8);
+  ease(rightArm.shoulder,'x',rightX,8);
+  ease(rightArm.elbow,'z',elbowZ,10);
+  ease(rightArm.elbow,'x',elbowX,9);
+
+  // الذراع اليسرى: إيماءات الشرح والمشي
+  const leftZ=talking
+    ? -.22+Math.sin(t*3.1)*.24
+    : walking
+      ? -.08+Math.sin(t*7+Math.PI)*.14
+      : writing
+        ? -.10+Math.sin(t*2)*.025
+        : -.12+Math.sin(t*.8)*.025;
+
+  const leftX=talking?-.10:0;
+  const leftElbow=talking
+    ? -.20+Math.sin(t*2.5)*.10
+    : walking?-.13:-.08;
+
+  ease(leftArm.shoulder,'z',leftZ,9);
+  ease(leftArm.shoulder,'x',leftX,8);
+  ease(leftArm.elbow,'z',leftElbow,9);
+
+  renderer.render(scene,camera);
+}
+
+frame();
+
  }catch(e){console.warn('3D teacher failed:',e);host.innerHTML='<div style="color:#ffd9a0;padding:12px">تعذر تشغيل المدرس ثلاثي الأبعاد. تأكدي من اتصال المكتبة أول مرة.</div>'}
 }
 
@@ -1080,18 +1357,36 @@ async function runPrepCountdown(){
  for(let n=5;n>=1;n--){count.textContent=n;status.textContent=messages[5-n]||messages[4];await new Promise(r=>setTimeout(r,700))}
  overlay.classList.add('hide');
 }
+
 async function enterImmersiveClass(){
- const scene=$('teachingScene');if(!scene)return;
- try{
-  if(!document.fullscreenElement){await (scene.parentElement||scene).requestFullscreen?.()}
-  scene.classList.add('immersive');document.body.classList.add('class-immersive');
-  try{await screen.orientation?.lock?.('landscape')}catch(e){}
-  setTimeout(()=>window.dispatchEvent(new Event('resize')),250);
- }catch(e){scene.classList.add('immersive');document.body.classList.add('class-immersive')}
+    const scene = $('teachingScene');
+    if (!scene) return;
+
+    scene.classList.add('immersive');
+    document.body.classList.add('class-immersive');
+
+    if (window.VoltageAndroid) {
+        window.VoltageAndroid.setLandscape();
+    } else {
+        try { await screen.orientation?.lock?.('landscape'); } catch(e) {}
+    }
+
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 350);
 }
-document.addEventListener('fullscreenchange',()=>{
- if(!document.fullscreenElement){$('teachingScene')?.classList.remove('immersive');document.body.classList.remove('class-immersive');try{screen.orientation?.unlock?.()}catch(e){}}
-});
+
+function exitImmersiveClass(){
+    $('teachingScene')?.classList.remove('immersive');
+    document.body.classList.remove('class-immersive');
+
+    if (window.VoltageAndroid) {
+        window.VoltageAndroid.restoreOrientation();
+    } else {
+        try { screen.orientation?.unlock?.(); } catch(e) {}
+    }
+
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 350);
+}
+
 updateExamLevel();checkStatus();setTimeout(initRobot,250);
 
 /* VOLTAGE EDU AI 3 — REAL LESSON PREPARATION MONITOR */
