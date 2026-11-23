@@ -23,9 +23,12 @@ load_dotenv(ROOT / ".env")
 APP_NAME = "VOLTAGE EDU AI"
 API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-DB_PATH = ROOT / "voltage_edu.db"
-UPLOAD_DIR = ROOT / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
+DATA_DIR = Path(os.getenv("VOLTAGE_DATA_DIR", str(ROOT))).expanduser()
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+DB_PATH = DATA_DIR / "voltage_edu.db"
+UPLOAD_DIR = DATA_DIR / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 35 * 1024 * 1024
@@ -1279,11 +1282,22 @@ updateExamLevel();checkStatus();setTimeout(initRobot,250);
 })();
 </script></body></html>"""
 
+def start_server():
+    port = int(os.getenv("PORT", "5000"))
+    app.run(
+        host="127.0.0.1",
+        port=port,
+        debug=False,
+        use_reloader=False,
+        threaded=True
+    )
+
 init_db()
+
 if __name__ == "__main__":
     print("="*54)
     print("VOLTAGE EDU AI is starting...")
     print("Open http://127.0.0.1:5000 on this device. (VOLTAGE EDU AI v3.0)")
     print("AI configured:", bool(API_KEY))
     print("="*54)
-    app.run(host="127.0.0.1", port=int(os.getenv("PORT","5000")), debug=False)
+    start_server()
