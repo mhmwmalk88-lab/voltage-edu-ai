@@ -1,0 +1,53 @@
+name: Build VOLTAGE EDU AI Android
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app.py'
+      - 'requirements.txt'
+      - 'android-app/**'
+      - '.github/workflows/android.yml'
+      - 'branding/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Prepare Python application
+        run: |
+          mkdir -p android-app/app/src/main/python
+          cp app.py android-app/app/src/main/python/app.py
+
+      - name: Build APK
+        run: gradle --no-daemon -p android-app assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VOLTAGE-EDU-AI-Android
+          path: android-app/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
