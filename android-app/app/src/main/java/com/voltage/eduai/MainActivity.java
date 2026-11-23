@@ -123,6 +123,16 @@ public class MainActivity extends Activity {
         layout.setGravity(Gravity.CENTER);
         layout.setBackgroundColor(Color.rgb(7, 18, 37));
 
+        android.widget.ImageView logo =
+            new android.widget.ImageView(this);
+        logo.setImageResource(R.drawable.voltage_logo);
+        logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+
+        LinearLayout.LayoutParams logoParams =
+            new LinearLayout.LayoutParams(240, 240);
+        logoParams.bottomMargin = 18;
+        layout.addView(logo, logoParams);
+
         TextView title = new TextView(this);
         title.setText("VOLTAGE EDU AI");
         title.setTextColor(Color.rgb(0, 229, 255));
