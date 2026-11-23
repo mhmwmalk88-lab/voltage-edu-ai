@@ -1,0 +1,17 @@
+.env
+*.db
+*.sqlite
+*.sqlite3
+__pycache__/
+*.pyc
+*.bak
+*.log
+uploads/*
+!uploads/.gitkeep
+venv/
+.venv/
+build/
+dist/
+backups/
+*_before*.py
+voltage_error.log

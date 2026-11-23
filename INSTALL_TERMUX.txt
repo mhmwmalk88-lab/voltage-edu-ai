@@ -1,0 +1,26 @@
+تثبيت VOLTAGE EDU AI 2.0 على Termux
+====================================
+
+1) نزّلي ملف VOLTAGE_EDU_AI_UPGRADE.zip إلى مجلد Downloads في الهاتف.
+2) افتحي Termux ونفّذي:
+
+termux-setup-storage
+pkg install python unzip -y
+cd /storage/emulated/0/VOLTAGE_EDU_AI || exit
+mkdir -p backups
+cp app.py "backups/app_before_v2_$(date +%Y%m%d_%H%M%S).py"
+cp requirements.txt backups/requirements_before_v2.txt
+[ -f voltage_edu.db ] && cp voltage_edu.db backups/database_before_v2.db
+unzip -o "$HOME/storage/downloads/VOLTAGE_EDU_AI_UPGRADE.zip" -d "$PWD"
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python app.py
+
+3) افتحي Chrome على الهاتف واكتبي:
+http://127.0.0.1:5000
+
+مهم:
+- ملف .env الموجود عندك لن يتم استبداله؛ سيظل مفتاح Gemini المحلي كما هو.
+- ملف قاعدة البيانات voltage_edu.db غير موجود داخل التحديث حتى لا تُستبدل بياناتك.
+- لو ظهر أن مفتاح Gemini غير مضبوط، راجعي ملف .env محلياً ولا ترسلي محتواه لأي شخص.
+- لإيقاف السيرفر اضغطي CTRL+C في Termux.
