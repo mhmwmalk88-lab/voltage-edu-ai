@@ -5,6 +5,8 @@ Run: python app.py
 Requires a Gemini API key in .env (never put the key in frontend code).
 """
 import os, json, re, sqlite3, uuid, time
+import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from datetime import datetime
 from flask import Flask, request, jsonify, render_template_string
@@ -32,6 +34,106 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 35 * 1024 * 1024
+
+# VOLTAGE_LOGGER_INITIALIZED
+# Persistent application log
+LOG_PATH = DATA_DIR / "voltage_edu_log.txt"
+
+
+logger = logging.getLogger("VOLTAGE_EDU")
+logger.setLevel(logging.INFO)
+logger.propagate = False
+
+if not logger.handlers:
+    handler = RotatingFileHandler(
+        LOG_PATH,
+        maxBytes=5 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter(
+        "[%(asctime)s] [%(levelname)s] %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S"
+    ))
+    logger.addHandler(handler)
+
+def log_event(event, level="INFO", **details):
+    try:
+        safe_details = " | ".join(
+            f"{key}={str(value)[:300]}"
+            for key, value in details.items()
+        )
+        message = event if not safe_details else f"{event} | {safe_details}"
+        logger.log(getattr(logging, level.upper(), logging.INFO), message)
+    except Exception:
+        pass
+
+
+def export_log_text():
+    """Return the current and up to three rotated logs, oldest first."""
+    log_event("LOG_EXPORT_REQUESTED")
+    paths = [
+        LOG_PATH.with_name(LOG_PATH.name + ".3"),
+        LOG_PATH.with_name(LOG_PATH.name + ".2"),
+        LOG_PATH.with_name(LOG_PATH.name + ".1"),
+        LOG_PATH
+    ]
+    chunks = []
+    for path in paths:
+        try:
+            if path.is_file():
+                chunks.append(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError as error:
+            chunks.append(f"تعذر قراءة ملف سجل: {path.name} ({type(error).__name__})")
+    return "\\n".join(part.rstrip() for part in chunks if part.strip()) + "\\n"
+
+
+@app.before_request
+def voltage_log_request_start():
+    request.environ["voltage_started_at"] = time.perf_counter()
+    log_event(
+        "REQUEST_STARTED",
+        method=request.method,
+        endpoint=request.endpoint or "unknown",
+        path=request.path
+    )
+
+@app.after_request
+def voltage_log_request_end(response):
+    started = request.environ.get("voltage_started_at")
+    duration = round(time.perf_counter() - started, 3) if started else None
+
+    level = "ERROR" if response.status_code >= 500 else (
+        "WARNING" if response.status_code >= 400 else "INFO"
+    )
+
+    log_event(
+        "REQUEST_FINISHED",
+        level=level,
+        method=request.method,
+        endpoint=request.endpoint or "unknown",
+        path=request.path,
+        status=response.status_code,
+        duration_seconds=duration
+    )
+    return response
+
+@app.teardown_request
+def voltage_log_request_exception(error=None):
+    if error is not None:
+        logger.exception(
+            "REQUEST_EXCEPTION | path=%s",
+            request.path,
+            exc_info=(type(error), error, error.__traceback__)
+        )
+
+log_event(
+    "APP_STARTED",
+    app=APP_NAME,
+    model=MODEL,
+    log_file=str(LOG_PATH)
+)
+
 
 # The subjects below follow the general-secondary 2026/2027 Math-division structure.
 # Religion, second foreign language and national education are success/fail subjects.
@@ -107,28 +209,113 @@ def init_db():
             subject TEXT PRIMARY KEY, correct INTEGER DEFAULT 0,
             total INTEGER DEFAULT 0, updated_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS dictionary_history(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            word TEXT NOT NULL,
+            language TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         """)
 
 def gemini(prompt, json_mode=False):
+    started = time.perf_counter()
+    log_event("GEMINI_REQUEST_STARTED", json_mode=json_mode)
+
     if not API_KEY:
+        log_event(
+            "GEMINI_API_KEY_MISSING",
+            level="ERROR"
+        )
         raise RuntimeError("مفتاح Gemini غير موجود. افتحي ملف .env واكتبي GEMINI_API_KEY.")
+
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
     payload = {
         "system_instruction": {"parts":[{"text":SYSTEM}]},
         "contents":[{"role":"user","parts":[{"text":prompt}]}],
         "generationConfig":{"temperature":0.35,"maxOutputTokens":12000}
     }
+
     if json_mode:
         payload["generationConfig"]["responseMimeType"] = "application/json"
-    r = requests.post(url, params={"key":API_KEY}, json=payload, timeout=100)
-    if r.status_code != 200:
-        try: detail = r.json().get("error",{}).get("message",r.text)
-        except Exception: detail = r.text
-        raise RuntimeError(f"خطأ من خدمة الذكاء الاصطناعي: {detail[:600]}")
-    data = r.json()
+
     try:
-        return "\n".join(x.get("text","") for x in data["candidates"][0]["content"]["parts"])
+        r = requests.post(
+            url,
+            params={"key":API_KEY},
+            json=payload,
+            timeout=100
+        )
+    except requests.exceptions.Timeout:
+        log_event(
+            "GEMINI_REQUEST_TIMEOUT",
+            level="ERROR",
+            duration_seconds=round(time.perf_counter() - started, 3)
+        )
+        raise RuntimeError("انتهت مهلة الاتصال بخدمة الذكاء الاصطناعي.")
+
+    except requests.exceptions.RequestException as e:
+        log_event(
+            "GEMINI_CONNECTION_ERROR",
+            level="ERROR",
+            error_type=type(e).__name__,
+            duration_seconds=round(time.perf_counter() - started, 3)
+        )
+        raise RuntimeError("تعذر الاتصال بخدمة الذكاء الاصطناعي.")
+
+    duration = round(time.perf_counter() - started, 3)
+
+    if r.status_code != 200:
+        try:
+            detail = r.json().get("error", {}).get("message", r.text)
+        except Exception:
+            detail = r.text
+
+        log_event(
+            "GEMINI_HTTP_ERROR",
+            level="ERROR",
+            status=r.status_code,
+            duration_seconds=duration,
+            detail=str(detail)[:500]
+        )
+        raise RuntimeError(f"خطأ من خدمة الذكاء الاصطناعي: {str(detail)[:600]}")
+
+    try:
+        data = r.json()
     except Exception:
+        log_event(
+            "GEMINI_INVALID_RESPONSE",
+            level="ERROR",
+            duration_seconds=duration
+        )
+        raise RuntimeError("وصل رد غير صالح من خدمة الذكاء الاصطناعي.")
+
+    try:
+        result = "\\n".join(
+            x.get("text", "")
+            for x in data["candidates"][0]["content"]["parts"]
+        )
+        if not result.strip():
+            raise ValueError("Empty response")
+
+        log_event(
+            "GEMINI_REQUEST_SUCCESS",
+            level="SUCCESS",
+            duration_seconds=duration,
+            response_chars=len(result),
+            json_mode=json_mode
+        )
+        return result
+
+    except Exception:
+        candidates = data.get("candidates") or []
+        finish_reason = candidates[0].get("finishReason", "unknown") if candidates and isinstance(candidates[0], dict) else "unknown"
+        log_event(
+            "GEMINI_RESPONSE_UNREADABLE",
+            level="ERROR",
+            duration_seconds=duration,
+            response_status=finish_reason
+        )
         raise RuntimeError("لم يصل رد قابل للقراءة من النموذج.")
 
 def parse_json(text):
@@ -150,7 +337,7 @@ def home():
 def status():
     with db() as c:
         count = c.execute("SELECT COUNT(*) n FROM attempts").fetchone()["n"]
-    return jsonify(ok=True, ai_ready=bool(API_KEY), model=MODEL, attempts=count, version="3.0.0")
+    return jsonify(ok=True, ai_ready=bool(API_KEY), model=MODEL, attempts=count, version="3.1.1")
 
 @app.get("/api/dashboard")
 def dashboard():
@@ -236,55 +423,132 @@ def teach():
 @app.post("/api/quiz")
 def make_quiz():
     d = request.get_json(silent=True) or {}
-    sid = str(d.get("subject","pure_math"))
+    sid = str(d.get("subject", "pure_math"))
     subject = subject_name(sid)
-    lesson = str(d.get("lesson","")).strip()[:180]
-    level = str(d.get("level","صعب")).strip()[:30]
-    count = max(5,min(int(d.get("count",15)),30))
-    pdf_id = str(d.get("pdf_id","")).strip()
+    lesson = str(d.get("lesson", "")).strip()[:180]
+    level = str(d.get("level", "صعب")).strip()[:30]
+    count = max(5, min(int(d.get("count", 15)), 30))
+    pdf_id = str(d.get("pdf_id", "")).strip()
+
     pdf_text = ""
     if pdf_id:
         with db() as c:
-            row=c.execute("SELECT content FROM pdfs WHERE id=?",(pdf_id,)).fetchone()
-        if row: pdf_text=row["content"][:30000]
+            row = c.execute(
+                "SELECT content FROM pdfs WHERE id=?", (pdf_id,)
+            ).fetchone()
+            if row:
+                pdf_text = row["content"][:30000]
+
     prompt = f"""
-أنشئ امتحاناً تدريبياً أصلياً عالي الجودة لطالبة الصف الثالث الثانوي المصري
-شعبة علمي رياضة، في مادة {subject}.
-الدرس/الوحدة: {lesson or "مراجعة شاملة للموضوعات التي تتأكد من مناسبتها لهذه المادة"}
-مستوى الصعوبة: {level}. عدد الأسئلة: {count}.
-اجعل معظم الأسئلة متوسطة إلى صعبة، وضمنها أسئلة تطبيق واستنتاج وربط أفكار.
+أنشئ امتحاناً تدريبياً أصلياً عالي الجودة لطالبة الصف الثالث الإعدادي
+في مادة {subject}.
+الدرس/الوحدة: {lesson or "مراجعة عامة"}.
+مستوى الصعوبة: {level}.
+عدد الأسئلة المطلوب بالضبط: {count}.
+
+اجعل الأسئلة متنوعة ومتدرجة، وتتضمن تطبيقاً وفهماً واستنتاجاً.
 تجنب الأسئلة الغامضة أو التي تتطلب معلومة خارج المنهج.
-إذا كان هناك ملف مصدر، التزم بمحتواه:
-{pdf_text}
-أخرج JSON فقط:
+
+مصدر الأسئلة إن وجد:
+{pdf_text or "لا يوجد ملف مصدر."}
+
+أخرج JSON صالحاً فقط، دون Markdown أو أي نص خارجه، بهذا الشكل:
 {{
- "title":"اسم الامتحان",
- "instructions":"تعليمات قصيرة",
- "questions":[
-  {{
-   "question":"السؤال",
-   "options":["أ","ب","ج","د"],
-   "correct_index":0,
-   "explanation":"التفسير والخطوات"
-  }}
- ]
+  "title": "اسم الامتحان",
+  "instructions": "تعليمات قصيرة",
+  "questions": [
+    {{
+      "question": "نص السؤال",
+      "options": ["أ", "ب", "ج", "د"],
+      "correct_index": 0,
+      "explanation": "التفسير والخطوات"
+    }}
+  ]
 }}
-يجب أن تكون الأسئلة متنوعة والإجابة واحدة فقط صحيحة. في المسائل اكتب المعطيات بوضوح.
+
+أخرج {count} سؤالاً بالضبط.
+كل سؤال يحتوي على 4 اختيارات بالضبط.
+correct_index رقم صحيح من 0 إلى 3.
+يجب أن تكون هناك إجابة واحدة صحيحة فقط لكل سؤال.
 لا تقل إن الامتحان رسمي أو صادر عن الوزارة.
 """
+
+    def validate_quiz(raw):
+        result = parse_json(raw)
+
+        if not isinstance(result, dict):
+            raise ValueError("صيغة بيانات الامتحان غير صحيحة.")
+
+        questions = result.get("questions")
+        if not isinstance(questions, list) or len(questions) != count:
+            raise ValueError("عدد الأسئلة الناتج غير مطابق للعدد المطلوب.")
+
+        for q in questions:
+            if not isinstance(q, dict):
+                raise ValueError("أحد الأسئلة غير مكتمل.")
+
+            options = q.get("options")
+            correct = q.get("correct_index")
+
+            if not isinstance(options, list) or len(options) != 4:
+                raise ValueError("أحد الأسئلة لا يحتوي على أربعة اختيارات.")
+
+            if type(correct) is not int or correct not in (0, 1, 2, 3):
+                raise ValueError("الإجابة الصحيحة لأحد الأسئلة غير محددة.")
+
+            if not str(q.get("question", "")).strip():
+                raise ValueError("يوجد سؤال فارغ.")
+
+        return result
+
     try:
-        result=parse_json(gemini(prompt,True))
-        qs=result.get("questions",[])
-        if len(qs)<1: raise ValueError("النموذج لم يرجع أسئلة.")
-        for q in qs:
-            if len(q.get("options",[]))!=4 or q.get("correct_index") not in (0,1,2,3):
-                raise ValueError("تنسيق سؤال غير صالح؛ أعيدي إنشاء الامتحان.")
-        quiz_id=uuid.uuid4().hex
-        return jsonify(quiz_id=quiz_id,title=result.get("title","امتحان تدريبي"),
-                       instructions=result.get("instructions","اختاري إجابة واحدة لكل سؤال."),
-                       questions=qs)
+        try:
+            raw = gemini(prompt, True)
+            result = validate_quiz(raw)
+
+        except (json.JSONDecodeError, ValueError, TypeError) as first_error:
+            repair_prompt = f"""
+أنت الآن متخصص في إصلاح JSON.
+
+الرد التالي فشل في التحقق من صحة JSON أو بنية الامتحان.
+
+سبب الفشل:
+{str(first_error)}
+
+مهمتك:
+- أصلح الرد السابق نفسه.
+- حافظ على الأسئلة ومحتواها والإجابات الصحيحة قدر الإمكان.
+- تأكد من وجود {count} سؤالاً بالضبط.
+- كل سؤال يحتوي على 4 اختيارات بالضبط.
+- correct_index عدد صحيح من 0 إلى 3.
+- تأكد من وجود question و explanation لكل سؤال.
+- أصلح علامات الاقتباس والأقواس والفواصل.
+- لا تضف أي شرح خارج JSON.
+- لا تستخدم Markdown أو code fences.
+
+الرد المطلوب إصلاحه:
+{raw[:24000]}
+
+أخرج JSON صالحاً فقط بنفس البنية المطلوبة.
+"""
+            repaired_raw = gemini(repair_prompt, True)
+            result = validate_quiz(repaired_raw)
+
+        quiz_id = uuid.uuid4().hex
+
+        return jsonify(
+            quiz_id=quiz_id,
+            title=result.get("title", "امتحان تدريبي"),
+            instructions=result.get(
+                "instructions", "اختاري إجابة واحدة لكل سؤال."
+            ),
+            questions=result["questions"]
+        )
+
     except Exception as e:
-        return jsonify(error=str(e)),502
+        app.logger.exception("Quiz generation failed")
+        return jsonify(error="تعذر إنشاء امتحان صالح بعد المحاولة مرة أخرى: " + str(e)), 502
+
 
 @app.post("/api/submit-quiz")
 def submit_quiz():
@@ -424,6 +688,7 @@ def too_large(_):
 
 @app.post("/api/lesson/start")
 def lesson_start():
+    lesson_started = time.perf_counter()
     d=request.get_json(silent=True) or {}
     sid=str(d.get("subject","pure_math"))
     subject=subject_name(sid)
@@ -466,9 +731,13 @@ def lesson_start():
                       (session_id,sid,lesson,json.dumps(segments,ensure_ascii=False),datetime.now().isoformat(timespec="seconds")))
             c.execute("INSERT INTO study_log(subject,lesson,note,created_at) VALUES(?,?,?,?)",
                       (sid,lesson,"بدأت حصة تفاعلية من "+str(len(segments))+" مراحل",datetime.now().isoformat(timespec="seconds")))
+        log_event("LESSON_CREATED", session_id=session_id, subject=sid,
+                  segments=len(segments), duration_seconds=round(time.perf_counter()-lesson_started, 3))
         return jsonify(session_id=session_id,title=data.get("title",lesson),coverage_note=data.get("coverage_note",""),
                        objectives=data.get("objectives",[]),total_segments=len(segments),index=0,segment=segments[0])
     except Exception as e:
+        log_event("LESSON_CREATE_FAILED", level="ERROR", subject=sid,
+                  error_type=type(e).__name__, duration_seconds=round(time.perf_counter()-lesson_started, 3))
         app.logger.exception("VOLTAGE EDU AI - LESSON START FAILED")
         return jsonify(error=str(e)),502
 
@@ -483,9 +752,104 @@ def lesson_answer():
     if index<0 or index>=len(segments): return jsonify(error="مرحلة غير صالحة."),400
     cp=segments[index].get("checkpoint",{}); correct=cp.get("correct_index")
     ok=(chosen is not None and str(chosen).isdigit() and int(chosen)==correct)
+    log_event("LESSON_CHECKPOINT_ANSWERED", session_id=session_id, index=index,
+              correct=ok, has_next=index+1<len(segments))
     return jsonify(correct=ok,correct_index=correct,feedback=cp.get("feedback",""),hint=cp.get("hint",""),
                    explanation=segments[index].get("explanation",""),has_next=index+1<len(segments),
                    next_index=index+1,total=len(segments))
+
+
+
+@app.post("/api/lesson/reteach")
+def lesson_reteach():
+    d = request.get_json(silent=True) or {}
+    session_id = str(d.get("session_id", ""))
+    index = int(d.get("index", -1))
+
+    with db() as c:
+        row = c.execute(
+            "SELECT * FROM lesson_sessions WHERE id=?",
+            (session_id,)
+        ).fetchone()
+
+    if not row:
+        return jsonify(error="الحصة غير موجودة."), 404
+
+    segments = json.loads(row["segments_json"])
+
+    if index < 0 or index >= len(segments):
+        return jsonify(error="مرحلة غير صالحة."), 400
+
+    current = segments[index]
+    previous = segments[max(0, index - 2):index]
+
+    context = "\\n".join(
+        str(x.get("title", "")) + ": " +
+        str(x.get("explanation", ""))[:1000]
+        for x in previous
+    )
+
+    prompt = f"""
+أنت مدرس خبير لطالبة الصف الثالث الثانوي المصري شعبة علمي رياضة.
+
+المادة: {subject_name(row['subject'])}
+الدرس: {row['lesson']}
+
+الجزء الحالي:
+العنوان: {current.get('title', '')}
+الهدف: {current.get('goal', '')}
+الشرح السابق: {current.get('explanation', '')}
+المثال السابق: {current.get('example', '')}
+
+سياق الأجزاء السابقة:
+{context or 'هذه أول مرحلة في الدرس.'}
+
+الطالبة اختارت أنها لم تفهم الشرح.
+
+مهمتك:
+- اشرح نفس المفهوم بطريقة تعليمية مختلفة فعلًا.
+- لا تكرر الشرح السابق ولا تكتف بتغيير الكلمات.
+- ابدأ من الفكرة الأساسية التي قد تكون غير واضحة.
+- استخدم مثالًا جديدًا أو تشبيهًا مناسبًا.
+- اربط المفهوم بالأجزاء السابقة إذا كانت هناك علاقة علمية صحيحة.
+- وضح لماذا نستخدم كل قانون أو خطوة.
+- لا تحذف الشروط أو الحالات الخاصة المهمة.
+- اجعل الشرح مناسبًا لمستوى ثالثة ثانوي علمي رياضة.
+- اكتب بالمصرية التعليمية الواضحة.
+- اجعل أسطر السبورة قصيرة ومفيدة.
+- لا تنشئ سؤال اختيار من متعدد في هذا الرد.
+
+أخرج JSON فقط بالشكل التالي:
+{{"title":"عنوان الشرح البديل","goal":"الهدف","explanation":"الشرح الجديد المفصل","board_lines":["الفكرة الأولى","الفكرة الثانية","الفكرة الثالثة"],"example":"مثال جديد محلول"}}
+"""
+
+    try:
+        result = parse_json(gemini(prompt, True))
+        explanation = str(result.get("explanation", "")).strip()
+
+        if not explanation:
+            raise ValueError("لم يتم إنشاء شرح بديل صالح.")
+
+        lines = result.get("board_lines", [])
+        if not isinstance(lines, list):
+            lines = []
+
+        segment = {
+            "title": result.get("title") or current.get("title", "شرح بديل"),
+            "goal": result.get("goal") or current.get("goal", ""),
+            "explanation": explanation,
+            "board_lines": [str(x) for x in lines[:8]],
+            "example": str(result.get("example", ""))
+        }
+
+        log_event("LESSON_RETEACH_SUCCESS", session_id=session_id, index=index)
+        return jsonify(segment=segment)
+
+    except Exception as e:
+        log_event("LESSON_RETEACH_FAILED", level="ERROR", session_id=session_id,
+                  index=index, error_type=type(e).__name__)
+        app.logger.exception("LESSON RETEACH FAILED")
+        return jsonify(error=str(e)), 502
 
 @app.post("/api/lesson/next")
 def lesson_next():
@@ -496,8 +860,11 @@ def lesson_next():
     segments=json.loads(row["segments_json"]); next_index=index+1
     if next_index>=len(segments):
         with db() as c: c.execute("UPDATE lesson_sessions SET status='completed',current_index=? WHERE id=?",(len(segments)-1,session_id))
+        log_event("LESSON_COMPLETED", session_id=session_id, total_segments=len(segments))
         return jsonify(completed=True,total=len(segments),message="انتهت مراحل الحصة. راجعي الملخص ثم اختبري نفسك.")
     with db() as c: c.execute("UPDATE lesson_sessions SET current_index=? WHERE id=?",(next_index,session_id))
+    log_event("LESSON_STAGE_ADVANCED", session_id=session_id, index=next_index,
+              total_segments=len(segments))
     return jsonify(completed=False,index=next_index,total=len(segments),segment=segments[next_index])
 
 
@@ -592,6 +959,127 @@ def book_idea_teach():
                       (sid,idea["title"],"تم شرح فكرة من كتاب "+row["filename"][:100],datetime.now().isoformat(timespec="seconds")))
         return jsonify(result)
     except Exception as e: return jsonify(error=str(e)),502
+
+@app.post("/api/dictionary")
+def dictionary_lookup():
+    d = request.get_json(silent=True) or {}
+    word = str(d.get("word", "")).strip()[:100]
+    language = str(d.get("language", "english")).strip().lower()
+    if language not in ("arabic", "english"):
+        return jsonify(error="اختاري العربية أو الإنجليزية."), 400
+    if not word:
+        return jsonify(error="اكتبي كلمة للبحث عنها."), 400
+    if len(word) < 1:
+        return jsonify(error="الكلمة غير صالحة."), 400
+
+    mode = "العربية" if language == "arabic" else "الإنجليزية"
+    prompt = f"""
+أنت قاموس تعليمي دقيق داخل تطبيق VOLTAGE EDU AI.
+ابحث عن الكلمة التالية واشرحها للطالبة بلغة عربية واضحة ومختصرة:
+الكلمة: {word}
+لغة الكلمة: {mode}
+
+إذا كانت الكلمة عربية، أعد:
+- المعنى أو المعاني الشائعة
+- المضاد إن وجد، وإلا اكتب "لا يوجد مضاد شائع"
+- الجمع إن وجد، وإلا اكتب "لا ينطبق"
+- مثال صحيح في جملة
+
+إذا كانت الكلمة إنجليزية، أعد:
+- الترجمة العربية الأساسية
+- المعاني بحسب الاستخدام
+- المرادفات الإنجليزية
+- الأضداد الإنجليزية إن وجدت
+- مثال باللغة الإنجليزية وترجمته العربية
+- ملاحظة استعمال أو فرق مهم إن وجد
+
+لا تخترع مضاداً أو جمعاً أو مرادفاً. اذكر تعدد المعاني عند الحاجة.
+أخرج JSON فقط بهذا الشكل:
+{{
+ "word":"الكلمة",
+ "language":"arabic أو english",
+ "translation":"الترجمة أو المعنى الأساسي",
+ "meanings":["معنى أو استخدام"],
+ "antonyms":["مضاد أو عبارة لا يوجد"],
+ "plural":"الجمع أو لا ينطبق",
+ "synonyms":["مرادف"],
+ "example":"مثال",
+ "example_translation":"ترجمة المثال",
+ "usage_note":"ملاحظة استعمال"
+}}
+"""
+    started = time.perf_counter()
+    log_event("DICTIONARY_LOOKUP_STARTED", word_length=len(word), language=language)
+    try:
+        result = parse_json(gemini(prompt, True))
+        result = {
+            "word": str(result.get("word") or word)[:100],
+            "language": language,
+            "translation": str(result.get("translation") or "")[:500],
+            "meanings": [str(x)[:300] for x in result.get("meanings", [])[:8]] if isinstance(result.get("meanings"), list) else [],
+            "antonyms": [str(x)[:120] for x in result.get("antonyms", [])[:8]] if isinstance(result.get("antonyms"), list) else [],
+            "plural": str(result.get("plural") or "غير متاح")[:160],
+            "synonyms": [str(x)[:120] for x in result.get("synonyms", [])[:8]] if isinstance(result.get("synonyms"), list) else [],
+            "example": str(result.get("example") or "")[:500],
+            "example_translation": str(result.get("example_translation") or "")[:500],
+            "usage_note": str(result.get("usage_note") or "")[:500]
+        }
+        if not result["translation"] and not result["meanings"]:
+            raise ValueError("نتيجة القاموس غير مكتملة.")
+        with db() as c:
+            c.execute(
+                "INSERT INTO dictionary_history(word,language,result_json,created_at) VALUES(?,?,?,?)",
+                (word, language, json.dumps(result, ensure_ascii=False), datetime.now().isoformat(timespec="seconds"))
+            )
+        log_event(
+            "DICTIONARY_LOOKUP_SUCCESS",
+            language=language,
+            duration_seconds=round(time.perf_counter() - started, 3),
+            meanings_count=len(result["meanings"])
+        )
+        return jsonify(result=result)
+    except Exception as e:
+        log_event(
+            "DICTIONARY_LOOKUP_FAILED",
+            level="ERROR",
+            language=language,
+            error_type=type(e).__name__,
+            duration_seconds=round(time.perf_counter() - started, 3)
+        )
+        return jsonify(error=str(e)), 502
+
+
+@app.post("/api/client-event")
+def client_event():
+    d = request.get_json(silent=True) or {}
+    event_name = str(d.get("event", "")).strip().upper()
+    allowed = {
+        "UNDERSTANDING_CONFIRMED",
+        "RETEACH_REQUESTED",
+        "BOARD_REPLAYED",
+        "BOARD_PAUSED",
+        "SPEECH_TOGGLED",
+        "LESSON_STAGE_SHOWN"
+    }
+    if event_name not in allowed:
+        return jsonify(error="نوع الحدث غير مسموح."), 400
+    raw_index = d.get("index")
+    try:
+        index = int(raw_index) if raw_index is not None else None
+    except (TypeError, ValueError):
+        index = None
+    log_event("CLIENT_EVENT", event_name=event_name, index=index)
+    return jsonify(ok=True)
+
+
+@app.get("/api/dictionary/history")
+def dictionary_history():
+    with db() as c:
+        rows = c.execute(
+            "SELECT id,word,language,created_at FROM dictionary_history ORDER BY id DESC LIMIT 12"
+        ).fetchall()
+    return jsonify(items=[dict(row) for row in rows])
+
 
 @app.get("/api/progress/detail")
 def progress_detail():
@@ -708,22 +1196,60 @@ body.class-immersive .board-lines{font-size:clamp(18px,2.3vw,32px)}
 .board-feedback.error{background:#57303a;border-color:#ff8796;color:#ffe8eb}
 @media(max-width:720px){.board-lines{gap:5px}.board-choice{font-size:12px;padding:6px 8px}.board-instruction{font-size:10px}}
 </style><script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script></head>
-<body><div class="app"><aside class="sidebar" id="sidebar"><div class="brand"><div class="logo">V</div><div><b>VOLTAGE EDU AI</b><small>SMART LEARNING SYSTEM</small></div></div><div><div class="nav-label">القائمة الرئيسية</div><nav class="nav"><button class="active" data-page="home"><span class="ico">⌂</span>الرئيسية</button><button data-page="classroom"><span class="ico">▣</span>الفصل الذكي</button><button data-page="library"><span class="ico">▤</span>مكتبة الكتب</button><button data-page="practice"><span class="ico">✎</span>تدريب فردي</button><button data-page="exams"><span class="ico">▦</span>الامتحانات</button><button data-page="progress"><span class="ico">◫</span>متابعة المستوى</button><button data-page="settings"><span class="ico">⚙</span>الإعدادات</button></nav></div><div class="side-bottom"><b>مستر VOLTAGE</b><p>شرح تفاعلي، سبورة ذكية، أسئلة متدرجة، ومتابعة مستواك خطوة بخطوة.</p><small id="sideStudent" class="success">أهلاً بالطالبة</small></div></aside>
+<body><div class="app"><aside class="sidebar" id="sidebar"><div class="brand"><div class="logo">V</div><div><b>VOLTAGE EDU AI</b><small>SMART LEARNING SYSTEM</small></div></div><div><div class="nav-label">القائمة الرئيسية</div><nav class="nav"><button class="active" data-page="home"><span class="ico">⌂</span>الرئيسية</button><button data-page="classroom"><span class="ico">▣</span>الفصل الذكي</button><button data-page="library"><span class="ico">▤</span>مكتبة الكتب</button><button data-page="dictionary"><span class="ico">📖</span>قاموس اللغة</button><button data-page="practice"><span class="ico">✎</span>تدريب فردي</button><button data-page="exams"><span class="ico">▦</span>الامتحانات</button><button data-page="progress"><span class="ico">◫</span>متابعة المستوى</button><button data-page="settings"><span class="ico">⚙</span>الإعدادات</button></nav></div><div class="side-bottom"><b>مستر VOLTAGE</b><p>شرح تفاعلي، سبورة ذكية، أسئلة متدرجة، ومتابعة مستواك خطوة بخطوة.</p><small id="sideStudent" class="success">أهلاً بالطالبة</small></div></aside>
 <main class="main"><div class="topbar"><div style="display:flex;align-items:center;gap:10px"><button class="btn ghost menu-toggle" onclick="toggleMenu()">☰</button><div><h1 id="pageTitle">لوحة التحكم</h1><p id="pageSub">مساحتك التعليمية الذكية — افهمي الفكرة ثم أتقنيها</p></div></div><div class="status" id="connection">● فحص الاتصال</div></div>
 <section class="page active" id="home"><div class="hero"><div><div class="eyebrow">YOUR AI PERSONAL TEACHER</div><h2>اتعلمي بعمق.. وراقبي تطورك.</h2><p>ابدئي حصة كاملة مع مدرس روبوت ثلاثي الأبعاد، يشرح على السبورة بالقلم، ويتوقف ليسألك ويتابع إجاباتك. ارفعي كتابك لتحويل أفكاره إلى دروس وأسئلة.</p></div><div class="hero-mark">VOLTAGE</div></div><div class="cards"><div class="stat"><span>متوسط نتائجك</span><b id="statAverage">0%</b></div><div class="stat"><span>الامتحانات المنتهية</span><b id="statExams">0</b></div><div class="stat"><span>الرسائل التعليمية</span><b id="statChats">0</b></div><div class="stat"><span>الكتب المرفوعة</span><b id="statBooks">0</b></div></div><div class="grid2"><div class="card"><h3>ابدئي التعلم الآن</h3><div class="field"><label>اختاري المادة</label><select id="homeSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>اسم الدرس أو الوحدة</label><input id="homeLesson" placeholder="مثال: اسم الدرس من كتاب المدرسة"></div><div class="field"><label>مصدر الشرح (اختياري)</label><select id="homePdf"><option value="">بدون كتاب مرفوع</option></select></div><button class="btn" style="width:100%" onclick="startLessonFromHome()">ابدأ الحصة التفاعلية ←</button><p class="muted">الحصة تتكون من مراحل متعددة، وكل مرحلة تنتهي بسؤال فهم قبل الانتقال للي بعدها.</p></div><div class="card"><h3>اختصارات سريعة</h3><div class="quick"><button onclick="go('library')"><b>📚 مكتبة الكتب</b><small>ارفعي PDF وحللي أفكاره</small></button><button onclick="go('practice')"><b>🧠 تدريب فردي</b><small>أسئلة بمستويات مختلفة</small></button><button onclick="go('exams')"><b>📝 امتحانات متتابعة</b><small>ابدئي المستوى الأول</small></button><button onclick="go('progress')"><b>📈 مستواي</b><small>الدرجات ونقاط القوة</small></button></div></div></div></section>
-<section class="page" id="classroom"><div class="classroom"><div class="stage"><div class="stage-head"><b id="classTitle">قاعة الشرح التفاعلية</b><small id="segmentCounter">لم تبدأ الحصة بعد</small></div><div class="teaching-scene" id="teachingScene"><div class="prep-overlay hide" id="prepOverlay"><div class="prep-card"><div class="prep-spinner"></div><b>المستر بيجهّز الحصة</b><strong id="prepCountdown">5</strong><span id="prepStatus">بنرتّب الشرح والأمثلة على السبورة...</span></div></div><div class="teacher" id="teacher"><div class="teacher-tag">مستر VOLTAGE • مدرسك الذكي</div></div><div class="boardbox"><div class="board-title"><span>VOLTAGE SMART BOARD</span><span id="boardTitle">السبورة جاهزة</span></div><div class="board-lines" id="boardLines">سيكتب المستر هنا خطوات الشرح والمعادلات بالتدريج...</div></div><div id="robot3d" aria-label="مدرس ثلاثي الأبعاد يكتب على السبورة"></div></div><div class="board-controls"><button class="btn" onclick="enterImmersiveClass()">⛶ تكبير الفصل</button><button class="btn secondary" id="exitImmersiveBtn" onclick="exitImmersiveClass()">✕ خروج</button><button class="btn secondary" onclick="pauseBoard()">إيقاف / استكمال السبورة</button><button class="btn secondary" onclick="replayBoard()">إعادة الكتابة</button><button class="btn secondary" onclick="toggleSpeech()" id="speechToggle">🔊 الصوت يعمل</button><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="lesson-copy"><h3 id="segmentTitle">ابدئي حصة جديدة من الرئيسية</h3><div class="prose hide" id="lessonExplanation">بعد بدء الحصة سيظهر الشرح التفصيلي هنا.</div><div class="notice hide" id="exampleBox"></div><div class="row" style="margin-top:12px"><button class="btn" id="nextSegmentBtn" onclick="nextSegment()" disabled>المرحلة التالية ←</button><button class="btn secondary hide" id="expandLessonBtn" onclick="expandLesson()">مزيد من الشرح والتدريبات</button><button class="btn secondary" onclick="go('home')">إنهاء والعودة للرئيسية</button></div></div></div><aside class="card"><h3>خطة الحصة</h3><div class="muted" id="coverageNote">ابدئي الحصة لعرض خريطة الأهداف والمراحل.</div><div id="objectives" class="tablelist" style="margin-top:10px"></div><hr style="border-color:#263d5b;margin:15px 0"><h3>إعداد حصة جديدة</h3><div class="field"><label>المادة</label><select id="classSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس</label><input id="classLesson" placeholder="اسم الدرس بالتحديد"></div><div class="field"><label>الكتاب المرتبط</label><select id="classPdf"><option value="">بدون كتاب</option></select></div><button class="btn" style="width:100%" id="startLessonBtn" onclick="startLesson()">ابدأ الشرح الآن</button><p class="muted">ملاحظة: لو عايزة مطابقة دقيقة للمنهج، ارفعي كتاب الوزارة أو حددي الجزء المطلوب.</p></aside></div></section>
+<section class="page" id="classroom"><div class="classroom"><div class="stage"><div class="stage-head"><b id="classTitle">قاعة الشرح التفاعلية</b><small id="segmentCounter">لم تبدأ الحصة بعد</small></div><div class="teaching-scene" id="teachingScene"><div class="prep-overlay hide" id="prepOverlay"><div class="prep-card"><div class="prep-spinner"></div><b>المستر بيجهّز الحصة</b><strong id="prepCountdown">5</strong><span id="prepStatus">بنرتّب الشرح والأمثلة على السبورة...</span></div></div><div class="teacher" id="teacher"><div class="teacher-tag">مستر VOLTAGE • مدرسك الذكي</div></div><div class="boardbox"><div class="board-title"><span>VOLTAGE SMART BOARD</span><span id="boardTitle">السبورة جاهزة</span></div><div class="board-lines" id="boardLines">سيكتب المستر هنا خطوات الشرح والمعادلات بالتدريج...</div></div><div id="robot3d" aria-label="مدرس ثلاثي الأبعاد يكتب على السبورة"></div></div><div class="board-controls"><button class="btn" onclick="enterImmersiveClass()">⛶ تكبير الفصل</button><button class="btn secondary" id="exitImmersiveBtn" onclick="exitImmersiveClass()">✕ خروج</button><button class="btn secondary" onclick="pauseBoard()">إيقاف / استكمال السبورة</button><button class="btn secondary" onclick="replayBoard()">إعادة الكتابة</button><button class="btn secondary" onclick="toggleSpeech()" id="speechToggle">🔊 الصوت يعمل</button><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="lesson-copy"><h3 id="segmentTitle">ابدئي حصة جديدة من الرئيسية</h3><div class="prose hide" id="lessonExplanation">بعد بدء الحصة سيظهر الشرح التفصيلي هنا.</div><div class="notice hide" id="exampleBox"></div><div class="row" style="margin-top:12px"><button class="btn secondary hide" id="expandLessonBtn" onclick="expandLesson()">مزيد من الشرح والتدريبات</button><button class="btn secondary" onclick="go('home')">إنهاء والعودة للرئيسية</button></div></div></div><aside class="card"><h3>خطة الحصة</h3><div class="muted" id="coverageNote">ابدئي الحصة لعرض خريطة الأهداف والمراحل.</div><div id="objectives" class="tablelist" style="margin-top:10px"></div><hr style="border-color:#263d5b;margin:15px 0"><h3>إعداد حصة جديدة</h3><div class="field"><label>المادة</label><select id="classSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس</label><input id="classLesson" placeholder="اسم الدرس بالتحديد"></div><div class="field"><label>الكتاب المرتبط</label><select id="classPdf"><option value="">بدون كتاب</option></select></div><button class="btn" style="width:100%" id="startLessonBtn" onclick="startLesson()">ابدأ الشرح الآن</button><p class="muted">ملاحظة: لو عايزة مطابقة دقيقة للمنهج، ارفعي كتاب الوزارة أو حددي الجزء المطلوب.</p></aside></div></section>
 <section class="page" id="library"><div class="grid2"><div class="card"><h3>مكتبة الكتب والمصادر</h3><p class="muted">ارفعي كتاب PDF نصّي. هنستخرج النص المتاح، ونحلل الأفكار المستقلة ونرتبها. الملفات المصورة التي لا تحتوي طبقة نص تحتاج OCR غير متوفر في هذه النسخة.</p><div class="field"><label>اختيار ملف PDF</label><input type="file" id="pdfFile" accept="application/pdf"></div><button class="btn" id="uploadBtn" onclick="uploadPdf()">رفع الكتاب إلى المكتبة</button><div class="notice" id="uploadStatus">لم يتم رفع ملف بعد.</div><h3 style="margin-top:20px">كتبك المحفوظة</h3><div id="bookList" class="tablelist">لا توجد كتب.</div></div><div class="card"><h3>تحليل أفكار الكتاب</h3><p class="muted">بعد اختيار كتاب، اضغطي تحليل الأفكار. لكل فكرة تقدري تفتحي درس مستقل فيه شرح وسؤالان محلولان ثم سؤال تحليه بنفسك.</p><div class="field"><label>الكتاب المراد تحليله</label><select id="analyzePdf"><option value="">اختاري كتاباً</option></select></div><button class="btn" id="analyzeBtn" onclick="analyzeBook()">حلّل أفكار الكتاب</button><div id="analysisNote" class="notice">ستظهر هنا ملاحظات حدود التحليل.</div><div id="ideaList"></div></div></div><div class="card hide" id="ideaLesson" style="margin-top:14px"><div class="stage-head"><h3 id="ideaTitle">شرح الفكرة</h3><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="teaching-scene"><div class="teacher" id="ideaTeacher"><div class="fallback-robot"><div class="robot-css"><div class="r-head"><div class="r-face"><i></i><i></i></div></div><div class="r-body"></div><div class="r-arm"><div class="r-pen"></div></div></div></div><div class="teacher-tag">مستر VOLTAGE</div></div><div class="boardbox"><div class="board-title"><span>SMART BOARD</span><span>شرح فكرة الكتاب</span></div><div class="board-lines" id="ideaBoard"></div></div></div><div class="prose" id="ideaExplanation" style="margin-top:10px"></div><div id="ideaQuestions"></div><div class="checkpoint"><h4>سؤال تحليه بنفسك</h4><div id="ideaPractice"></div><button class="btn" onclick="checkIdeaPractice()">صحّح إجابتي</button><div id="ideaPracticeFeedback" class="feedback"></div></div></div></section>
+<section class="page" id="dictionary">
+<div class="grid2">
+ <div class="card">
+  <h3>قاموس VOLTAGE الذكي</h3>
+  <p class="muted">ابحثي عن كلمة عربية أو إنجليزية، وشوفي معناها واستخدامها ومشتقاتها.</p>
+  <div class="field"><label for="dictionaryLanguage">لغة الكلمة</label>
+   <select id="dictionaryLanguage"><option value="english">English — إنجليزي</option><option value="arabic">العربية</option></select>
+  </div>
+  <div class="field"><label for="dictionaryWord">الكلمة</label>
+   <input id="dictionaryWord" maxlength="100" placeholder="اكتبي الكلمة هنا" autocomplete="off">
+  </div>
+  <button class="btn" id="dictionarySearchBtn" onclick="searchDictionary()">ابحثي في القاموس</button>
+  <div id="dictionaryStatus" class="muted" style="margin-top:12px" aria-live="polite"></div>
+ </div>
+ <div class="card">
+  <h3>عمليات البحث السابقة</h3>
+  <div id="dictionaryHistory" class="tablelist">لا توجد عمليات بحث بعد.</div>
+ </div>
+</div>
+<div class="card" id="dictionaryResult" style="margin-top:16px;display:none">
+ <h3 id="dictionaryResultWord"></h3>
+ <div id="dictionaryResultBody" class="tablelist"></div>
+</div>
+</section>
 <section class="page" id="practice"><div class="grid2"><div class="card"><h3>التدريب الفردي</h3><div class="field"><label>المادة</label><select id="practiceSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس أو الفكرة</label><input id="practiceLesson" placeholder="حددي الموضوع"></div><div class="field"><label>المستوى</label><select id="practiceLevel"><option>متوسط</option><option>صعب</option><option>صعب جداً مع أسئلة تفكير عليا</option></select></div><button class="btn" onclick="makePractice()">أنشئ تدريباً جديداً</button><div class="notice">التدريب يتم إنشاؤه من جديد في كل مرة، وتظهر الإجابة والتفسير بعد التسليم.</div></div><div class="card"><h3>مساحة حل التدريب</h3><div id="practiceArea" class="muted">اختاري المادة والموضوع ثم أنشئي التدريب.</div></div></div></section>
 <section class="page" id="exams"><div class="grid2"><div class="card"><h3>نظام الامتحانات المتتابعة</h3><p class="muted">ابدئي بالمستوى الأول. بعد التصحيح تظهر نتيجة الاختبار وزر الانتقال للمستوى التالي. كل نتيجة تُحفظ في سجل التقدم.</p><div class="field"><label>المادة</label><select id="examSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>نطاق الامتحان</label><input id="examLesson" placeholder="درس محدد أو مراجعة عامة"></div><div class="field"><label>عدد الأسئلة</label><select id="examCount"><option>5</option><option selected>10</option><option>15</option><option>20</option></select></div><div class="notice" id="examLevelNote">المستوى الحالي: الأول — تأسيس وقياس فهم.</div><button class="btn" id="makeExamBtn" onclick="makeExam()">ابدأ الامتحان الأول</button></div><div class="card"><h3>ورقة الامتحان والتصحيح</h3><div id="examArea" class="muted">ستظهر الأسئلة هنا.</div></div></div></section>
 <section class="page" id="progress"><div class="cards"><div class="stat"><span>متوسط الدرجات</span><b id="pAverage">0%</b></div><div class="stat"><span>عدد الامتحانات</span><b id="pExams">0</b></div><div class="stat"><span>الحصص المسجلة</span><b id="pLessons">0</b></div><div class="stat"><span>معدل الإجابات الصحيحة</span><b id="pMastery">0%</b></div></div><div class="grid2"><div class="card"><h3>مستواك حسب المادة</h3><div id="masteryList" class="tablelist">لا توجد بيانات كافية بعد.</div></div><div class="card"><h3>آخر الامتحانات والحصص</h3><div id="recentList" class="tablelist">لا توجد نتائج بعد.</div></div></div></section>
-<section class="page" id="settings"><div class="card" style="max-width:700px"><h3>ملف الطالبة وإعدادات التعلم</h3><div class="field"><label>اسم الطالبة</label><input id="studentName" placeholder="اكتبي اسم الطالبة"></div><div class="field"><label>الهدف الدراسي</label><input id="studentTarget" value="تحسين الفهم والتحصيل"></div><button class="btn" onclick="saveProfile()">حفظ البيانات</button><div class="notice">الاسم والتقدم والمحادثات والنتائج تُحفظ محلياً في قاعدة بيانات المشروع على الجهاز. لا تشاركي مفاتيح API أو بيانات شخصية حساسة.</div><h3>حالة النظام</h3><div id="systemInfo" class="muted">جاري فحص النظام...</div></div></section>
+<section class="page" id="settings"><div class="card" style="max-width:700px"><h3>ملف الطالبة وإعدادات التعلم</h3><div class="field"><label>اسم الطالبة</label><input id="studentName" placeholder="اكتبي اسم الطالبة"></div><div class="field"><label>الهدف الدراسي</label><input id="studentTarget" value="تحسين الفهم والتحصيل"></div><button class="btn" onclick="saveProfile()">حفظ البيانات</button><div class="notice">الاسم والتقدم والمحادثات والنتائج تُحفظ محلياً في قاعدة بيانات المشروع على الجهاز. لا تشاركي مفاتيح API أو بيانات شخصية حساسة.</div><h3>حالة النظام</h3><div id="systemInfo" class="muted">جاري فحص النظام...</div>
+<div style="margin-top:18px">
+<button class="btn" onclick="if(window.VoltageAndroid){VoltageAndroid.exportVoltageLog()}else{alert('ميزة التصدير غير متاحة في هذه النسخة')}">تصدير سجل البرنامج TXT</button>
+<p class="muted">احفظ سجل التشغيل والأخطاء لمراجعته عند حدوث مشكلة.</p>
+</div></div></section>
 </main></div><div class="modal" id="welcomeModal"><div class="modalbox"><div class="logo">V</div><h2>أهلاً بيكي في VOLTAGE EDU AI</h2><p class="muted">اكتبي اسم الطالبة عشان نجهز مساحة التعلم ونتابع التقدم.</p><div class="field"><label>اسم الطالبة</label><input id="welcomeName" placeholder="اسم الطالبة"></div><button class="btn" style="width:100%" onclick="saveWelcome()">ابدئي رحلتك التعليمية</button></div></div>
 <script>
 const $=id=>document.getElementById(id);let currentPdf='',books=[],activeLesson=null,activeSegment=null,segmentIndex=0,boardTimer=null,boardPaused=false,boardQueue=[],voiceEnabled=true,lastSpeech='',activeQuiz=null,practiceQuiz=null,examLevel=1,ideaPractice=null,threeReady=false;
-const names={home:'لوحة التحكم',classroom:'الفصل الذكي',library:'مكتبة الكتب',practice:'التدريب الفردي',exams:'الامتحانات المتتابعة',progress:'متابعة المستوى',settings:'الإعدادات'};
-function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===page));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));$('pageTitle').textContent=names[page]||'VOLTAGE EDU AI';$('pageSub').textContent=page==='classroom'?'مدرسك يشرح ويكتب ويسألك قبل الانتقال':'مساحتك التعليمية الذكية';$('sidebar').classList.remove('open');if(page==='progress')loadProgress();if(page==='library')loadBooks();if(page==='classroom')requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')))}
+const names={home:'لوحة التحكم',classroom:'الفصل الذكي',library:'مكتبة الكتب',dictionary:'قاموس اللغة',practice:'التدريب الفردي',exams:'الامتحانات المتتابعة',progress:'متابعة المستوى',settings:'الإعدادات'};
+function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===page));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));$('pageTitle').textContent=names[page]||'VOLTAGE EDU AI';$('pageSub').textContent=page==='classroom'?'مدرسك يشرح ويكتب ويسألك قبل الانتقال':'مساحتك التعليمية الذكية';$('sidebar').classList.remove('open');if(page==='progress')loadProgress();if(page==='library')loadBooks();if(page==='dictionary')loadDictionaryHistory();if(page==='classroom')requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')))}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));function toggleMenu(){$('sidebar').classList.toggle('open')}
 async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||'حدث خطأ في الاتصال');return d}
+function trackClientEvent(event,index){
+ try{
+  fetch('/api/client-event',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({event,index:Number.isInteger(index)?index:null}),
+   keepalive:true
+  }).catch(()=>{});
+ }catch(error){}
+}
 
 // VOLTAGE EDU AI - Native Android speech adapter
 if (window.VoltageAndroid) {
@@ -856,7 +1382,7 @@ if (window.VoltageAndroid) {
 
 function say(text){if(!voiceEnabled||!('speechSynthesis'in window)||!text)return;stopSpeech();lastSpeech=text;const sentences=text.match(/[^.!؟\n]+[.!؟]?/g)||[text];let chunks=[],buf='';for(const s of sentences){if((buf+s).length>650&&buf){chunks.push(buf);buf=''}buf+=s+' ';}if(buf)chunks.push(buf);let i=0;const next=()=>{if(i>=chunks.length){$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking');return}const u=new SpeechSynthesisUtterance(chunks[i++]);u.lang='ar-EG';u.rate=.9;u.pitch=1.02;const vs=speechSynthesis.getVoices();const v=vs.find(x=>x.lang&&x.lang.toLowerCase()==='ar-eg')||vs.find(x=>x.lang&&x.lang.toLowerCase().startsWith('ar'));if(v)u.voice=v;u.onstart=()=>{$('teacher')?.classList.add('talking');$('ideaTeacher')?.classList.add('talking');setTeacherMode('explaining')};u.onend=next;u.onerror=next;speechSynthesis.speak(u)};next()}
 function stopSpeech(){if('speechSynthesis'in window)speechSynthesis.cancel();if(typeof boardRunToken!=='undefined')boardRunToken++;clearTimeout(boardTimer);window.__voltageWriting=false;window.__voltageTeacherMode='idle';$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking')}
-function toggleSpeech(){voiceEnabled=!voiceEnabled;$('speechToggle').textContent=voiceEnabled?'🔊 الصوت يعمل':'🔇 الصوت متوقف';if(!voiceEnabled)stopSpeech()}
+function toggleSpeech(){voiceEnabled=!voiceEnabled;trackClientEvent('SPEECH_TOGGLED',segmentIndex);$('speechToggle').textContent=voiceEnabled?'🔊 الصوت يعمل':'🔇 الصوت متوقف';if(!voiceEnabled)stopSpeech()}
 function paintBoard(lines,title,host='boardLines'){clearTimeout(boardTimer);boardQueue=[title||'',...(lines||[])].filter(Boolean);boardPaused=false;$(host).textContent='';if(host==='boardLines')$('boardTitle').textContent=title||'شرح الدرس';writeBoard(host)}
 function writeBoard(host='boardLines'){if(boardPaused||!boardQueue.length){window.__voltageWriting=false;return}const line=String(boardQueue.shift()||'');const el=$(host);const div=document.createElement('div');div.className='chalk-line';el.appendChild(div);if(host==='boardLines'&&$('teacher'))$('teacher').classList.add('talking');let i=0;window.__voltageWriting=true;const type=()=>{if(boardPaused){boardTimer=setTimeout(type,100);return}div.textContent=line.slice(0,++i);if(i<line.length){boardTimer=setTimeout(type,Math.max(24,Math.min(65,950/Math.max(12,line.length))))}else{window.__voltageWriting=false;boardTimer=setTimeout(()=>writeBoard(host),550)}};type()}
 function pauseBoard(){boardPaused=!boardPaused;if(!boardPaused)writeBoard()};function replayBoard(){if(activeSegment)paintBoard(activeSegment.board_lines,activeSegment.title)}
@@ -870,8 +1396,6 @@ function showSegment(s,index,total){
  $('exampleBox').classList.toggle('hide',!s.example);
  $('exampleBox').textContent=s.example?'مثال محلول خطوة بخطوة:\n'+s.example:'';
  $('expandLessonBtn').classList.add('hide');
- $('nextSegmentBtn').disabled=true;
- $('nextSegmentBtn').textContent=index+1===total?'إنهاء الحصة':'المرحلة التالية ←';
  speakAndWrite(s);
 }
 
@@ -879,6 +1403,8 @@ let boardRunToken=0;
 function setTeacherMode(mode){
  window.__voltageTeacherMode=mode;
  window.__voltageWriting=(mode==='writing');
+ document.body.classList.toggle('teacher-at-board',
+  mode==='moving_to_board'||mode==='writing'||mode==='returning');
  const teacher=$('teacher');
  if(teacher)teacher.classList.toggle('talking',mode==='explaining'||mode==='writing');
 }
@@ -929,6 +1455,9 @@ function typeBoardTextWithSpeech(text,target,runId){
   if(!tokens.length||runId!==boardRunToken){resolve();return}
   let nextToken=0,queue=[],pumping=false,speechDone=false,boundarySeen=false;
   let fallbackTimer=null,finished=false;
+  const totalChars=tokens.reduce((sum,token)=>sum+graphemes(token).length,0)+Math.max(0,tokens.length-1);
+  let completedChars=0;
+  window.__voltagePenProgress=0;
   const charDelay=78;
   const finishIfReady=()=>{
    if(finished||runId!==boardRunToken)return;
@@ -948,17 +1477,21 @@ function typeBoardTextWithSpeech(text,target,runId){
     if(boardPaused){setTimeout(tick,100);return}
     if(ci<chars.length){
      target.textContent+=chars[ci++];
-     window.__voltagePenProgress=Math.min(1,ci/Math.max(1,chars.length));
+     completedChars++;
+     window.__voltagePenProgress=Math.min(1,completedChars/Math.max(1,totalChars));
      const el=boardContainer();el.scrollTop=el.scrollHeight;
      setTimeout(tick,charDelay);
     }else{
-     if(nextToken<tokens.length||queue.length)target.textContent+=' ';
+     if(nextToken<tokens.length||queue.length){
+      target.textContent+=' ';
+      completedChars++;
+      window.__voltagePenProgress=Math.min(1,completedChars/Math.max(1,totalChars));
+     }
      pumping=false;window.__voltageWriting=false;
-     setTeacherMode('explaining');
      pump();
     }
    };
-   window.__voltagePenProgress=0;tick();
+   tick();
   };
   const queueThrough=index=>{
    if(runId!==boardRunToken){resolve();return}
@@ -1001,8 +1534,9 @@ function typeBoardTextWithSpeech(text,target,runId){
 
 async function moveTeacherToBoard(runId){
  if(runId!==boardRunToken)return;
- setTeacherMode('moving');
- await waitMs(720);
+ setTeacherMode('moving_to_board');
+ // Allow the full walk from the corner to the first writing position.
+ await waitMs(1250);
  if(runId===boardRunToken)setTeacherMode('writing');
 }
 async function writeBoardLine(text,runId,choiceIndex=null){
@@ -1018,14 +1552,17 @@ async function writeBoardLine(text,runId,choiceIndex=null){
   boardContainer().appendChild(target);
  }
  await typeBoardTextWithSpeech(text,target,runId);
+ if(runId!==boardRunToken)return;
  boardContainer().scrollTop=boardContainer().scrollHeight;
- setTeacherMode('explaining');
+ setTeacherMode('returning');
+ await waitMs(1250);
+ if(runId===boardRunToken)setTeacherMode('explaining');
 }
 
 function splitExplanation(text){
  return (String(text||'').match(/[^.!؟؛\n]+[.!؟؛]?/g)||[]).map(x=>x.trim()).filter(Boolean);
 }
-async function speakAndWrite(seg){
+async function speakAndWrite(seg,comprehensionOnly=false){
  stopSpeech();
  const runId=++boardRunToken;
  clearTimeout(boardTimer);boardPaused=false;
@@ -1048,7 +1585,7 @@ async function speakAndWrite(seg){
  const remaining=sentences.slice(cursor).join(' ');
  if(remaining)await speakPlain(remaining,runId);
  if(runId!==boardRunToken)return;
- await presentQuestionOnBoard(seg,runId);
+ if(comprehensionOnly)presentUnderstandingPrompt();else await presentQuestionOnBoard(seg,runId);
 }
 
 async function presentQuestionOnBoard(seg,runId){
@@ -1071,22 +1608,119 @@ async function presentQuestionOnBoard(seg,runId){
  setTeacherMode('explaining');
 }
 
+
+function presentUnderstandingPrompt(extraFeedback=''){
+ const board=$('boardLines');
+
+ const question=document.createElement('div');
+ question.className='board-instruction';
+ question.textContent='فهمتي الجزء ده؟';
+ question.style.cssText='font-size:19px;font-weight:bold;margin:18px 0;text-align:center';
+ board.appendChild(question);
+
+ const controls=document.createElement('div');
+ controls.className='board-understanding-controls';
+ controls.style.cssText='display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin:16px 0;position:relative;z-index:100002;pointer-events:auto';
+
+ const yes=document.createElement('button');
+ yes.type='button';
+ yes.textContent='آه، فهمت';
+ yes.className='board-choice';
+ yes.style.cssText='pointer-events:auto!important;position:relative;z-index:100003;cursor:pointer;touch-action:manipulation;min-height:50px;padding:12px 22px';
+
+ const no=document.createElement('button');
+ no.type='button';
+ no.textContent='لا، اشرح بطريقة تانية';
+ no.className='board-choice';
+ no.style.cssText='pointer-events:auto!important;position:relative;z-index:100003;cursor:pointer;touch-action:manipulation;min-height:50px;padding:12px 22px';
+
+ yes.addEventListener('click',()=>{
+  yes.disabled=true;
+  no.disabled=true;
+  trackClientEvent('UNDERSTANDING_CONFIRMED',segmentIndex);
+  nextSegment();
+ });
+
+ no.addEventListener('click',async()=>{
+  yes.disabled=true;
+  no.disabled=true;
+  trackClientEvent('RETEACH_REQUESTED',segmentIndex);
+
+  const loading=document.createElement('div');
+  loading.className='board-feedback';
+  loading.textContent='جاري إعداد شرح مختلف...';
+  board.appendChild(loading);
+  board.scrollTop=board.scrollHeight;
+
+  try{
+   const d=await api('/api/lesson/reteach',{
+    session_id:activeLesson.session_id,
+    index:segmentIndex
+   });
+
+   if(!d.segment)throw new Error('لم يصل الشرح البديل من الخادم.');
+
+   await speakAndWrite(d.segment,true);
+
+  }catch(e){
+   const error=document.createElement('div');
+   error.className='board-feedback error';
+   error.textContent='تعذر إعداد الشرح: '+e.message;
+   board.appendChild(error);
+   presentUnderstandingPrompt();
+  }
+ });
+
+ controls.append(yes,no);
+ board.appendChild(controls);
+ board.scrollTop=board.scrollHeight;
+
+ const spoken=(extraFeedback ? extraFeedback+' ' : '')+
+ 'فهمتي الجزء ده؟ لو فهمتي اضغطي آه فهمت، ولو محتاجة شرح بطريقة تانية اضغطي لا.';
+ say(spoken);
+}
+
 async function chooseBoardAnswer(index){
- if(!activeSegment||$('nextSegmentBtn').disabled===false)return;
+ if(!activeSegment)return;
+
  const buttons=[...$('boardLines').querySelectorAll('.board-choice')];
  if(buttons.some(b=>b.dataset.answered==='1'))return;
+
  const cp=activeSegment.checkpoint||{};
  const ok=Number(index)===Number(cp.correct_index);
- buttons.forEach((b,i)=>{b.disabled=true;b.dataset.answered='1';if(i===Number(cp.correct_index))b.classList.add('board-correct');if(i===Number(index)&&!ok)b.classList.add('board-wrong')});
+
+ buttons.forEach((b,i)=>{
+  b.disabled=true;
+  b.dataset.answered='1';
+  if(i===Number(cp.correct_index))b.classList.add('board-correct');
+  if(i===Number(index)&&!ok)b.classList.add('board-wrong');
+ });
+
  const feedback=document.createElement('div');
  feedback.className='board-feedback '+(ok?'success':'error');
- feedback.textContent=(ok?'إجابة صحيحة! ممتازة. ':'مش مشكلة، خلينا نفهمها. ')+(cp.feedback||'');
+ feedback.textContent=(ok?'إجابة صحيحة! ممتازة. ':'مش مشكلة، خلينا نثبت الفكرة. ')+(cp.feedback||'');
  $('boardLines').appendChild(feedback);
- if(!ok&&cp.hint){const hint=document.createElement('div');hint.className='board-feedback';hint.textContent='تلميح: '+cp.hint;$('boardLines').appendChild(hint)}
+
+ if(!ok&&cp.hint){
+  const hint=document.createElement('div');
+  hint.className='board-feedback';
+  hint.textContent='تلميح: '+cp.hint;
+  $('boardLines').appendChild(hint);
+ }
+
  $('boardLines').scrollTop=$('boardLines').scrollHeight;
- $('nextSegmentBtn').disabled=false;
- try{await api('/api/lesson/answer',{session_id:activeLesson.session_id,index:segmentIndex,answer:Number(index)})}catch(e){console.log(e)}
- say(feedback.textContent);
+
+ try{
+  await api('/api/lesson/answer',{
+   session_id:activeLesson.session_id,
+   index:segmentIndex,
+   answer:Number(index)
+  });
+ }catch(e){
+  console.log(e);
+ }
+
+ presentUnderstandingPrompt(feedback.textContent);
 }
 function showHint(){
  const hint=activeSegment?.checkpoint?.hint;
@@ -1101,12 +1735,108 @@ function renderSpokenWord(word){
 }
 function pauseBoard(){
  boardPaused=!boardPaused;
+ trackClientEvent('BOARD_PAUSED',segmentIndex);
  if('speechSynthesis'in window){try{if(boardPaused)speechSynthesis.pause();else speechSynthesis.resume()}catch(e){}}
  if(!boardPaused)setTeacherMode('writing');
 }
-function replayBoard(){if(activeSegment)speakAndWrite(activeSegment)}
+function replayBoard(){if(activeSegment){trackClientEvent('BOARD_REPLAYED',segmentIndex);speakAndWrite(activeSegment)}}
 async function expandLesson(){const b=$('expandLessonBtn');b.disabled=true;b.textContent='جاري إعداد مراحل إضافية...';try{const d=await api('/api/lesson/expand',{session_id:activeLesson.session_id});activeLesson.total_segments=d.total_segments;showSegment(d.segment,d.index,d.total_segments);b.classList.add('hide')}catch(e){alert(e.message)}finally{b.disabled=false;b.textContent='مزيد من الشرح والتدريبات'}}
-async function nextSegment(){if(!activeLesson)return;const b=$('nextSegmentBtn');b.disabled=true;try{const d=await api('/api/lesson/next',{session_id:activeLesson.session_id,index:segmentIndex});if(d.completed){$('segmentCounter').textContent='اكتملت الحصة';$('segmentTitle').textContent='مبروك! انتهت مراحل الدرس';$('lessonExplanation').textContent=d.message+'\nيمكنك الآن إنشاء امتحان على نفس الدرس من قسم الامتحانات.';$('nextSegmentBtn').textContent='تمت الحصة';$('nextSegmentBtn').disabled=true;$('expandLessonBtn').classList.remove('hide');stopSpeech();return}showSegment(d.segment,d.index,d.total)}catch(e){alert(e.message);b.disabled=false}}
+async function nextSegment(){
+    if(!activeLesson)return;
+    const controls=$('boardLines').querySelector('.board-understanding-controls');
+    if(controls)controls.querySelectorAll('button').forEach(b=>b.disabled=true);
+    try{
+        const d=await api('/api/lesson/next',{
+            session_id:activeLesson.session_id,
+            index:segmentIndex
+        });
+        if(d.completed){
+            $('segmentCounter').textContent='اكتملت الحصة';
+            $('segmentTitle').textContent='مبروك! انتهت مراحل الدرس';
+            $('lessonExplanation').textContent=d.message+'\\nيمكنك الآن إنشاء امتحان على نفس الدرس من قسم الامتحانات.';
+            $('expandLessonBtn').classList.remove('hide');
+            stopSpeech();
+            return;
+        }
+        showSegment(d.segment,d.index,d.total);
+    }catch(e){
+        alert(e.message);
+        if(controls)controls.querySelectorAll('button').forEach(b=>b.disabled=false);
+    }
+}
+function dictionaryField(label,value){
+ const wrap=document.createElement('div');
+ wrap.className='table-row';
+ const title=document.createElement('b');
+ title.textContent=label;
+ const body=document.createElement('div');
+ body.style.whiteSpace='pre-wrap';
+ body.textContent=value;
+ wrap.append(title,body);
+ return wrap;
+}
+function dictionaryList(label,items){
+ const value=Array.isArray(items)&&items.length?items.join('، '):'لا توجد معلومات مؤكدة';
+ return dictionaryField(label,value);
+}
+function renderDictionaryResult(result){
+ $('dictionaryResult').style.display='block';
+ $('dictionaryResultWord').textContent=result.word||'نتيجة البحث';
+ const body=$('dictionaryResultBody');
+ body.textContent='';
+ body.append(
+  dictionaryField('المعنى / الترجمة',result.translation||'غير متاح'),
+  dictionaryList('المعاني والاستخدامات',result.meanings),
+  dictionaryField('الجمع',result.plural||'غير متاح'),
+  dictionaryList('المرادفات',result.synonyms),
+  dictionaryList('المضادات',result.antonyms),
+  dictionaryField('مثال',result.example||'غير متاح'),
+  dictionaryField('ترجمة المثال',result.example_translation||'غير متاح'),
+  dictionaryField('ملاحظة استعمال',result.usage_note||'لا توجد ملاحظة إضافية')
+ );
+}
+async function searchDictionary(){
+ const word=$('dictionaryWord').value.trim();
+ const language=$('dictionaryLanguage').value;
+ const button=$('dictionarySearchBtn');
+ if(!word){$('dictionaryStatus').textContent='اكتبي كلمة الأول.';return}
+ button.disabled=true;button.textContent='جاري البحث...';
+ $('dictionaryStatus').textContent='بنراجع المعاني والاستخدامات...';
+ try{
+  const data=await api('/api/dictionary',{word,language});
+  renderDictionaryResult(data.result);
+  $('dictionaryStatus').textContent='تم العثور على نتيجة. راجعي السياق لأن بعض الكلمات لها أكثر من معنى.';
+  await loadDictionaryHistory();
+ }catch(error){
+  $('dictionaryStatus').textContent='تعذر البحث: '+error.message;
+ }finally{
+  button.disabled=false;button.textContent='ابحثي في القاموس';
+ }
+}
+async function loadDictionaryHistory(){
+ const host=$('dictionaryHistory');if(!host)return;
+ try{
+  const data=await api('/api/dictionary/history');
+  host.textContent='';
+  if(!data.items.length){host.textContent='لا توجد عمليات بحث بعد.';return}
+  data.items.forEach(item=>{
+   const button=document.createElement('button');
+   button.type='button';button.className='btn secondary';
+   button.style.cssText='display:block;width:100%;margin:5px 0;text-align:right';
+   button.textContent=(item.language==='arabic'?'عربي • ':'English • ')+item.word;
+   button.addEventListener('click',()=>{
+    $('dictionaryWord').value=item.word;
+    $('dictionaryLanguage').value=item.language;
+    searchDictionary();
+   });
+   host.appendChild(button);
+  });
+ }catch(error){host.textContent='تعذر تحميل سجل البحث.'}
+}
+$('dictionaryWord')?.addEventListener('keydown',event=>{
+ if(event.key==='Enter')searchDictionary();
+});
+
 async function uploadPdf(){const f=$('pdfFile').files[0];if(!f){alert('اختاري ملف PDF.');return}const b=$('uploadBtn');b.disabled=true;b.textContent='جاري قراءة الكتاب...';$('uploadStatus').textContent='يتم استخراج النص من صفحات PDF...';try{const fd=new FormData();fd.append('file',f);const r=await fetch('/api/upload',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw Error(d.error);$('uploadStatus').textContent=`تم رفع ${d.filename} — ${d.pages} صفحة، وتم استخراج ${d.chars} حرفاً.`;await loadBooks();$('analyzePdf').value=d.pdf_id;$('classPdf').value=d.pdf_id;$('homePdf').value=d.pdf_id}catch(e){$('uploadStatus').textContent=e.message}finally{b.disabled=false;b.textContent='رفع الكتاب إلى المكتبة'}}
 async function loadBooks(){try{const d=await api('/api/pdf/list');books=d.items||[];['analyzePdf','classPdf','homePdf'].forEach(id=>{const el=$(id),v=el.value;el.innerHTML=(id==='homePdf'||id==='classPdf'?'<option value="">بدون كتاب مرفوع</option>':'<option value="">اختاري كتاباً</option>');books.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.filename;el.appendChild(o)});if(books.some(x=>x.id===v))el.value=v});$('statBooks').textContent=books.length;$('bookList').innerHTML='';if(!books.length)$('bookList').textContent='لا توجد كتب محفوظة.';books.forEach(x=>{const row=document.createElement('div');row.className='listrow';const span=document.createElement('span');span.textContent=x.filename+' — '+x.chars+' حرف';const btn=document.createElement('button');btn.className='btn secondary';btn.textContent='حلّل';btn.onclick=()=>{$('analyzePdf').value=x.id;analyzeBook()};row.append(span,btn);$('bookList').append(row)})}catch(e){console.log(e)}}
 async function analyzeBook(){const id=$('analyzePdf').value;if(!id){alert('اختاري كتاباً.');return}const b=$('analyzeBtn');b.disabled=true;b.textContent='جاري تحليل الأفكار...';$('ideaList').innerHTML='يتم استخراج الأفكار ودمج المتكرر...';try{const d=await api('/api/book/analyze',{pdf_id:id});$('analysisNote').textContent=d.coverage_note||'تم التحليل.';$('ideaList').innerHTML='';d.ideas.forEach((x,i)=>{const card=document.createElement('div');card.className='idea';const h=document.createElement('h4');h.textContent=(i+1)+'. '+x.title;const p=document.createElement('p');p.textContent=x.description+'\nنوع الفكرة: '+(x.kind||'فكرة من المصدر')+'\nالدليل: '+(x.evidence||'');const btn=document.createElement('button');btn.className='btn';btn.textContent='اشرح الفكرة + سؤالين محلولين';btn.onclick=()=>teachIdea(x.id);card.append(h,p,btn);$('ideaList').append(card)})}catch(e){$('ideaList').textContent='تعذر تحليل الكتاب: '+e.message}finally{b.disabled=false;b.textContent='حلّل أفكار الكتاب'}}
@@ -1125,7 +1855,14 @@ async function checkStatus(){try{const d=await api('/api/status');$('connection'
 function initRobot(){
  const host=$('robot3d');if(!host||!window.THREE)return;
  try{
-  const T=THREE,scene=new T.Scene(),camera=new T.PerspectiveCamera(32,1,.1,100);
+
+if(!document.getElementById('voltageTeacherLayoutFix')){
+ const style=document.createElement('style');
+ style.id='voltageTeacherLayoutFix';
+ style.textContent='body.class-immersive .board-lines{padding-left:29%!important;padding-right:3%!important;}body.teacher-at-board .board-lines{left:34%!important;padding-left:0!important;}';
+ document.head.appendChild(style);
+}
+const T=THREE,scene=new T.Scene(),camera=new T.PerspectiveCamera(32,1,.1,100);
   camera.position.set(0,1.45,9.2);camera.lookAt(0,1.55,0);
   const renderer=new T.WebGLRenderer({alpha:true,antialias:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));
@@ -1190,16 +1927,29 @@ function initRobot(){
   }
   const rightArm=makeArm(1,true),leftArm=makeArm(-1,false);
   teacher.scale.setScalar(.92);
-  let teacherBaseX=0;
-  function resize(){
-   const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
-   renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
-   const halfWidth=Math.tan(T.MathUtils.degToRad(camera.fov/2))*camera.position.z*camera.aspect;
-   teacherBaseX=-halfWidth+.93;
-   teacher.position.set(teacherBaseX,.02,0);
-  }
-  
-resize();window.addEventListener('resize',resize);
+let halfWidth=1;
+let teacherBaseX=0;
+
+function screenX(fraction){
+ return (fraction-.5)*2*halfWidth;
+}
+
+function resize(){
+ const w=Math.max(1,host.clientWidth);
+ const h=Math.max(1,host.clientHeight);
+ renderer.setSize(w,h,false);
+ camera.aspect=w/h;
+ camera.updateProjectionMatrix();
+
+ halfWidth=Math.tan(T.MathUtils.degToRad(camera.fov/2))
+   *camera.position.z*camera.aspect;
+
+ teacherBaseX=screenX(.095);
+ teacher.position.set(teacherBaseX,.02,0);
+}
+
+resize();
+window.addEventListener('resize',resize);
 
 let t=0,lastFrame=0;
 
@@ -1213,7 +1963,9 @@ function frame(now=performance.now()){
   const mode=window.__voltageTeacherMode||'idle';
   const writing=mode==='writing';
   const talking=mode==='explaining';
-  const walking=mode==='moving';
+  const walking=mode==='moving_to_board'||mode==='returning';
+  const approaching=mode==='moving_to_board';
+  const returning=mode==='returning';
 
   const penProgress=Math.max(0,Math.min(1,
     Number(window.__voltagePenProgress||0)
@@ -1226,10 +1978,17 @@ function frame(now=performance.now()){
   };
 
   // انتقال حقيقي وناعم بين مكان الوقوف ومكان الكتابة
-  const boardOffset=Math.min(.62,Math.max(.28,camera.aspect*.28));
-  const targetX=teacherBaseX+((walking||writing)?boardOffset:0);
+  // Keep the teacher inside the left reserved lane; the board starts at 19%.
+  // The small speaking sway never crosses into the writing area.
+  const targetScreenX =
+    writing ? .295+(penProgress-.5)*.012 :
+    approaching ? .295 :
+    returning ? .095 :
+    talking ? .105+Math.sin(t*.78)*.018+Math.sin(t*1.65)*.005 :
+    .095+Math.sin(t*.45)*.008;
 
-  teacher.position.x+=(targetX-teacher.position.x)*blend;
+  const targetX=screenX(T.MathUtils.clamp(targetScreenX,.065,.34));
+teacher.position.x+=(targetX-teacher.position.x)*blend;
 
   const bob=walking
     ? Math.abs(Math.sin(t*7))*.055
@@ -1238,8 +1997,8 @@ function frame(now=performance.now()){
   teacher.position.y+=(bob-teacher.position.y)*blend;
 
   // اتجاه الجسم
-  const bodyTurn=writing?.48:walking?.32:talking?.015:0;
-  ease(teacher,'rotation','rotation',1);
+  const bodyTurn=writing?1.02:approaching?.72:returning?.72:talking?Math.sin(t*.85)*.12:0;
+
   teacher.rotation.y+=(bodyTurn+Math.sin(t*1.1)*.018-
     teacher.rotation.y)*blend;
 
@@ -1250,13 +2009,13 @@ function frame(now=performance.now()){
   teacher.rotation.z+=(bodyLean-teacher.rotation.z)*blend;
 
   // حركة الرأس والنظر
-  const headTurn=writing?.24:walking?.18:
-    talking?Math.sin(t*1.5)*.075:Math.sin(t*.65)*.025;
+  const headTurn=writing?.34:approaching?.24:returning?.20:
+    talking?Math.sin(t*1.7)*.14:Math.sin(t*.65)*.025;
 
   headGroup.rotation.y+=(headTurn-headGroup.rotation.y)*blend;
 
   const headNod=writing?-.045:
-    talking?Math.sin(t*2.8)*.035:Math.sin(t*1.2)*.012;
+    talking?Math.sin(t*3.4)*.05:Math.sin(t*1.2)*.012;
 
   headGroup.rotation.x+=(headNod-headGroup.rotation.x)*blend;
 
@@ -1298,7 +2057,7 @@ function frame(now=performance.now()){
     elbowZ=-.32+Math.sin(t*7)*.045;
     elbowX=-.16+Math.sin(t*5)*.025;
   }else if(talking){
-    rightZ=.24+Math.sin(t*3.2)*.22;
+    rightZ=.24+Math.sin(t*3.2)*.27;
     rightY=.04;
     rightX=-.08;
     elbowZ=-.34+Math.sin(t*2.5)*.13;
@@ -1325,7 +2084,7 @@ function frame(now=performance.now()){
 
   // الذراع اليسرى: إيماءات الشرح والمشي
   const leftZ=talking
-    ? -.22+Math.sin(t*3.1)*.24
+    ? -.22+Math.sin(t*3.1)*.29
     : walking
       ? -.08+Math.sin(t*7+Math.PI)*.14
       : writing
@@ -1592,7 +2351,7 @@ init_db()
 if __name__ == "__main__":
     print("="*54)
     print("VOLTAGE EDU AI is starting...")
-    print("Open http://127.0.0.1:5000 on this device. (VOLTAGE EDU AI v3.0)")
+    print("Open http://127.0.0.1:5000 on this device. (VOLTAGE EDU AI v3.1.1)")
     print("AI configured:", bool(API_KEY))
     print("="*54)
     start_server()

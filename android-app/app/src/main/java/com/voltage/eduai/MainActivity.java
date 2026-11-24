@@ -3,6 +3,7 @@ package com.voltage.eduai;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -29,6 +30,8 @@ import com.chaquo.python.PyObject;
 
 import java.util.HashMap;
 import java.util.Locale;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
 
@@ -48,6 +51,8 @@ public class MainActivity extends Activity {
 
     private String activeText = "";
     private String activeId = "";
+    private static final int EXPORT_LOG_REQUEST = 7412;
+
     private int lastSpeechPosition = 0;
 
     @Override
@@ -329,6 +334,26 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void exportVoltageLog() {
+            handler.post(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("text/plain");
+                    intent.putExtra(Intent.EXTRA_TITLE, "voltage_edu_log.txt");
+                    startActivityForResult(intent, EXPORT_LOG_REQUEST);
+                } catch (Exception e) {
+                    Toast.makeText(
+                        MainActivity.this,
+                        "تعذر فتح نافذة حفظ السجل: " + e.getMessage(),
+                        Toast.LENGTH_LONG
+                    ).show();
+                    android.util.Log.e("VOLTAGE_EDU", "Log export request failed", e);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void stopSpeech() {
             handler.post(() -> {
                 activeId = "";
@@ -416,6 +441,39 @@ public class MainActivity extends Activity {
             webView.goBack();
         } else {
             super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == EXPORT_LOG_REQUEST && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            try {
+                Python py = Python.getInstance();
+                PyObject module = py.getModule("app");
+                String currentLog = module.callAttr("export_log_text").toString();
+
+                try (OutputStream output = getContentResolver().openOutputStream(data.getData())) {
+                    if (output == null) throw new Exception("تعذر فتح الملف");
+                    output.write(currentLog.getBytes(StandardCharsets.UTF_8));
+                    output.flush();
+                }
+
+                Toast.makeText(
+                    this,
+                    "تم تصدير أحدث سجل للبرنامج بنجاح",
+                    Toast.LENGTH_LONG
+                ).show();
+            } catch (Exception e) {
+                android.util.Log.e("VOLTAGE_EDU", "Log export failed", e);
+                Toast.makeText(
+                    this,
+                    "فشل تصدير السجل: " + e.getMessage(),
+                    Toast.LENGTH_LONG
+                ).show();
+            }
         }
     }
 
