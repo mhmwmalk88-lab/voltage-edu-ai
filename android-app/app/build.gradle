@@ -11,19 +11,42 @@ android {
         applicationId 'com.voltage.eduai'
         minSdk 24
         targetSdk 35
-        versionCode 2
-        versionName '3.1.1'
+        versionCode 8
+        versionName '5.1.0'
 
         ndk {
             abiFilters 'arm64-v8a'
+        }
+    }
+
+    // Stable signing key => students can update over the installed app (no uninstall).
+    // CI provides KEYSTORE_PATH/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD from GitHub Secrets.
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("KEYSTORE_PATH")
+            if (ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }
 
 chaquopy {
     defaultConfig {
-        version = "3.13"
-        buildPython("python3.13")
+        version = "3.14"
+        buildPython("python3")
 
         pip {
             install("Flask>=3.0,<4")
@@ -32,4 +55,9 @@ chaquopy {
             install("pypdf>=4.0")
         }
     }
+}
+
+
+dependencies {
+    implementation 'androidx.core:core:1.15.0'
 }

@@ -1,25 +1,63 @@
-name: Build VOLTAGE EDU AI Android
+name: Build & Release VOLTAGE EDU AI
+
+# Push a new APP_VERSION (app.py) + versionName/versionCode (android-app/app/build.gradle) to main
+# and this workflow builds the APK, publishes a GitHub Release and an update.json next to it.
+# Installed apps read releases/latest/download/update.json and offer the update to students.
 
 on:
   workflow_dispatch:
+    inputs:
+      force_release:
+        description: "Re-publish the release even if tag already exists"
+        type: boolean
+        default: false
   push:
+    branches: [main]
     paths:
       - 'app.py'
       - 'requirements.txt'
       - 'android-app/**'
       - '.github/workflows/android.yml'
       - 'branding/**'
+      - 'static/**'
+      - 'RELEASE_NOTES_AR.txt'
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      FEEDBACK_URL: ${{ vars.FEEDBACK_URL }}
+      FEEDBACK_KEY: ${{ vars.FEEDBACK_KEY }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Read and verify version
+        id: ver
+        run: |
+          V=$(grep -m1 '^APP_VERSION = ' app.py | sed -E 's/.*"([^"]+)".*/\1/')
+          C=$(grep -m1 '^APP_VERSION_CODE = ' app.py | sed -E 's/.*= *([0-9]+).*/\1/')
+          GV=$(grep -m1 "versionName" android-app/app/build.gradle | sed -E "s/.*'([^']+)'.*/\1/")
+          GC=$(grep -m1 "versionCode" android-app/app/build.gradle | sed -E 's/.*versionCode *([0-9]+).*/\1/')
+          echo "app.py: $V ($C) | build.gradle: $GV ($GC)"
+          if [ "$V" != "$GV" ] || [ "$C" != "$GC" ]; then
+            echo "::error::Version mismatch between app.py and android-app/app/build.gradle. Make them identical."
+            exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "code=$C" >> "$GITHUB_OUTPUT"
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -37,22 +75,90 @@ jobs:
         with:
           gradle-version: '8.13'
 
+      - name: Check Python app
+        run: |
+          python -m pip install -r requirements.txt
+          python -m py_compile app.py
+
       - name: Prepare Python application
         run: |
           mkdir -p android-app/app/src/main/python
           cp app.py android-app/app/src/main/python/app.py
+          if [ -d static ]; then rm -rf android-app/app/src/main/python/static; cp -R static android-app/app/src/main/python/static; fi
+
+      - name: Restore signing key
+        id: sign
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/voltage-release.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/voltage-release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No signing secrets found. Building a DEBUG-signed APK: students would have to uninstall before updating. Run tools/make_keystore.sh once and add the 4 secrets."
+          fi
 
       - name: Build APK
-        run: gradle --no-daemon -p android-app assembleDebug
-
-      - name: Rename APK
         run: |
-          mv android-app/app/build/outputs/apk/debug/app-debug.apk \
-             "android-app/app/build/outputs/apk/debug/Voltage Edu AI Setup.apk"
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            gradle --no-daemon -p android-app assembleRelease
+            cp android-app/app/build/outputs/apk/release/app-release.apk VOLTAGE-EDU-AI.apk
+          else
+            gradle --no-daemon -p android-app assembleDebug
+            cp android-app/app/build/outputs/apk/debug/app-debug.apk VOLTAGE-EDU-AI.apk
+          fi
+          ls -la VOLTAGE-EDU-AI.apk
 
-      - name: Upload APK
+      - name: Show signing certificate (must stay the same in every release)
+        run: |
+          AS=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$AS" ]; then "$AS" verify --print-certs VOLTAGE-EDU-AI.apk | grep -i "SHA-256" || true; fi
+
+      - name: Write update.json
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          apk = "VOLTAGE-EDU-AI.apk"
+          data = open(apk, "rb").read()
+          notes = "تحديث جديد من VOLTAGE EDU AI"
+          if os.path.exists("RELEASE_NOTES_AR.txt"):
+              notes = open("RELEASE_NOTES_AR.txt", encoding="utf-8").read().strip()[:900] or notes
+          ver, code = "${{ steps.ver.outputs.version }}", int("${{ steps.ver.outputs.code }}")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          manifest = {
+              "version": ver, "version_code": code,
+              "apk_url": f"https://github.com/{repo}/releases/download/v{ver}/{apk}",
+              "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data), "notes": notes,
+          }
+          if os.environ.get("FEEDBACK_URL"): manifest["feedback_url"] = os.environ["FEEDBACK_URL"]
+          if os.environ.get("FEEDBACK_KEY"): manifest["feedback_key"] = os.environ["FEEDBACK_KEY"]
+          json.dump(manifest, open("update.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          print(json.dumps({k: v for k, v in manifest.items() if k != "feedback_key"}, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: VOLTAGE-EDU-AI-Android
-          path: "android-app/app/build/outputs/apk/debug/Voltage Edu AI Setup.apk"
+          path: |
+            VOLTAGE-EDU-AI.apk
+            update.json
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "${{ inputs.force_release }}" = "true" ]; then
+              gh release upload "$TAG" VOLTAGE-EDU-AI.apk update.json --clobber
+              echo "Re-published $TAG"
+            else
+              echo "Release $TAG already exists. Bump APP_VERSION (app.py + build.gradle) to publish a new update."
+            fi
+          else
+            NOTES=RELEASE_NOTES_AR.txt; [ -f "$NOTES" ] || echo "VOLTAGE EDU AI $TAG" > "$NOTES"
+            gh release create "$TAG" VOLTAGE-EDU-AI.apk update.json --title "VOLTAGE EDU AI $TAG" --notes-file "$NOTES" --latest
+          fi

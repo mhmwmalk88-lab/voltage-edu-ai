@@ -4,12 +4,10 @@ VOLTAGE EDU AI - Single-file Android-friendly Flask app
 Run: python app.py
 Requires a Gemini API key in .env (never put the key in frontend code).
 """
-import os, json, re, sqlite3, uuid, time
-import logging
-from logging.handlers import RotatingFileHandler
+import os, json, re, sqlite3, uuid, time, hashlib, threading
 from pathlib import Path
 from datetime import datetime
-from flask import Flask, request, jsonify, render_template_string
+from flask import Flask, request, jsonify, render_template_string, send_from_directory, g
 from werkzeug.utils import secure_filename
 import requests
 from dotenv import load_dotenv
@@ -25,8 +23,18 @@ load_dotenv(ROOT / ".env")
 APP_NAME = "VOLTAGE EDU AI"
 API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+APP_VERSION = "5.1.0"
+APP_VERSION_CODE = 8
+# Default OTA channel: the update.json published with every GitHub Release (see .github/workflows/android.yml).
+DEFAULT_UPDATE_MANIFEST_URL = "https://github.com/mhmwmalk88-lab/voltage-edu-ai/releases/latest/download/update.json"
+UPDATE_MANIFEST_URL = os.getenv("VOLTAGE_UPDATE_MANIFEST_URL", DEFAULT_UPDATE_MANIFEST_URL).strip()
 DATA_DIR = Path(os.getenv("VOLTAGE_DATA_DIR", str(ROOT))).expanduser()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+if not API_KEY:
+    try:
+        API_KEY = (DATA_DIR / ".voltage_key").read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
 
 DB_PATH = DATA_DIR / "voltage_edu.db"
 UPLOAD_DIR = DATA_DIR / "uploads"
@@ -35,105 +43,13 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 35 * 1024 * 1024
 
-# VOLTAGE_LOGGER_INITIALIZED
-# Persistent application log
-LOG_PATH = DATA_DIR / "voltage_edu_log.txt"
-
-
-logger = logging.getLogger("VOLTAGE_EDU")
-logger.setLevel(logging.INFO)
-logger.propagate = False
-
-if not logger.handlers:
-    handler = RotatingFileHandler(
-        LOG_PATH,
-        maxBytes=5 * 1024 * 1024,
-        backupCount=3,
-        encoding="utf-8"
-    )
-    handler.setFormatter(logging.Formatter(
-        "[%(asctime)s] [%(levelname)s] %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S"
-    ))
-    logger.addHandler(handler)
-
+# VOLTAGE EDU AI v4: no student-visible or persistent diagnostic logs.
+# Compatibility shim retained for older feature functions; it intentionally stores nothing.
 def log_event(event, level="INFO", **details):
-    try:
-        safe_details = " | ".join(
-            f"{key}={str(value)[:300]}"
-            for key, value in details.items()
-        )
-        message = event if not safe_details else f"{event} | {safe_details}"
-        logger.log(getattr(logging, level.upper(), logging.INFO), message)
-    except Exception:
-        pass
-
+    return None
 
 def export_log_text():
-    """Return the current and up to three rotated logs, oldest first."""
-    log_event("LOG_EXPORT_REQUESTED")
-    paths = [
-        LOG_PATH.with_name(LOG_PATH.name + ".3"),
-        LOG_PATH.with_name(LOG_PATH.name + ".2"),
-        LOG_PATH.with_name(LOG_PATH.name + ".1"),
-        LOG_PATH
-    ]
-    chunks = []
-    for path in paths:
-        try:
-            if path.is_file():
-                chunks.append(path.read_text(encoding="utf-8", errors="replace"))
-        except OSError as error:
-            chunks.append(f"تعذر قراءة ملف سجل: {path.name} ({type(error).__name__})")
-    return "\\n".join(part.rstrip() for part in chunks if part.strip()) + "\\n"
-
-
-@app.before_request
-def voltage_log_request_start():
-    request.environ["voltage_started_at"] = time.perf_counter()
-    log_event(
-        "REQUEST_STARTED",
-        method=request.method,
-        endpoint=request.endpoint or "unknown",
-        path=request.path
-    )
-
-@app.after_request
-def voltage_log_request_end(response):
-    started = request.environ.get("voltage_started_at")
-    duration = round(time.perf_counter() - started, 3) if started else None
-
-    level = "ERROR" if response.status_code >= 500 else (
-        "WARNING" if response.status_code >= 400 else "INFO"
-    )
-
-    log_event(
-        "REQUEST_FINISHED",
-        level=level,
-        method=request.method,
-        endpoint=request.endpoint or "unknown",
-        path=request.path,
-        status=response.status_code,
-        duration_seconds=duration
-    )
-    return response
-
-@app.teardown_request
-def voltage_log_request_exception(error=None):
-    if error is not None:
-        logger.exception(
-            "REQUEST_EXCEPTION | path=%s",
-            request.path,
-            exc_info=(type(error), error, error.__traceback__)
-        )
-
-log_event(
-    "APP_STARTED",
-    app=APP_NAME,
-    model=MODEL,
-    log_file=str(LOG_PATH)
-)
-
+    return ""
 
 # The subjects below follow the general-secondary 2026/2027 Math-division structure.
 # Religion, second foreign language and national education are success/fail subjects.
@@ -144,19 +60,42 @@ SUBJECTS = [
     {"id":"chemistry","name":"الكيمياء","group":"مضاف للمجموع","topics":"طبقاً للكتاب الرسمي للعام الدراسي"},
     {"id":"arabic","name":"اللغة العربية","group":"مضاف للمجموع","topics":"النصوص والقراءة والأدب والنحو والبلاغة والتعبير"},
     {"id":"english","name":"اللغة الأجنبية الأولى - الإنجليزية","group":"مضاف للمجموع","topics":"المفردات والقواعد والقراءة والكتابة"},
-    {"id":"second_language","name":"اللغة الأجنبية الثانية","group":"نجاح ورسوب","topics":"اختاري اللغة التي تدرسها الطالبة"},
+    {"id":"second_language","name":"اللغة الأجنبية الثانية","group":"نجاح ورسوب","topics":"اختار اللغة التي يدرسها الطالب أو الطالبة"},
     {"id":"religion","name":"التربية الدينية","group":"نجاح ورسوب","topics":"وفق الكتاب الرسمي والديانة"},
     {"id":"national","name":"التربية الوطنية","group":"نجاح ورسوب","topics":"وفق الكتاب الرسمي"}
 ]
 
+
+GRADE_CATALOG = [
+    {"id":"p1","label":"أولى ابتدائي","stage":"ابتدائي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("discover","اكتشف"),("religion","التربية الدينية")]},
+    {"id":"p2","label":"تانية ابتدائي","stage":"ابتدائي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("discover","اكتشف"),("religion","التربية الدينية")]},
+    {"id":"p3","label":"تالتة ابتدائي","stage":"ابتدائي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("science","العلوم"),("social","الدراسات الاجتماعية"),("religion","التربية الدينية")]},
+    {"id":"p4","label":"رابعة ابتدائي","stage":"ابتدائي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("science","العلوم"),("social","الدراسات الاجتماعية"),("ict","تكنولوجيا المعلومات"),("religion","التربية الدينية")]},
+    {"id":"p5","label":"خامسة ابتدائي","stage":"ابتدائي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("science","العلوم"),("social","الدراسات الاجتماعية"),("ict","تكنولوجيا المعلومات"),("religion","التربية الدينية")]},
+    {"id":"p6","label":"سادسة ابتدائي","stage":"ابتدائي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("science","العلوم"),("social","الدراسات الاجتماعية"),("ict","تكنولوجيا المعلومات"),("religion","التربية الدينية")]},
+    {"id":"m1","label":"أولى إعدادي","stage":"إعدادي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("science","العلوم"),("social","الدراسات الاجتماعية"),("ict","تكنولوجيا المعلومات"),("religion","التربية الدينية")]},
+    {"id":"m2","label":"تانية إعدادي","stage":"إعدادي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("science","العلوم"),("social","الدراسات الاجتماعية"),("ict","تكنولوجيا المعلومات"),("religion","التربية الدينية")]},
+    {"id":"m3","label":"تالتة إعدادي","stage":"إعدادي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("science","العلوم"),("social","الدراسات الاجتماعية"),("ict","تكنولوجيا المعلومات"),("religion","التربية الدينية")]},
+    {"id":"s1","label":"أولى ثانوي","stage":"ثانوي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("math","الرياضيات"),("physics","الفيزياء"),("chemistry","الكيمياء"),("biology","الأحياء"),("history","التاريخ"),("geography","الجغرافيا"),("philosophy","الفلسفة والمنطق"),("religion","التربية الدينية")]},
+    {"id":"s2","label":"تانية ثانوي","stage":"ثانوي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("pure_math","الرياضيات البحتة"),("applied_math","الرياضيات التطبيقية"),("physics","الفيزياء"),("chemistry","الكيمياء"),("biology","الأحياء"),("history","التاريخ"),("geography","الجغرافيا"),("psychology","علم النفس والاجتماع"),("religion","التربية الدينية")]},
+    {"id":"s3","label":"تالتة ثانوي","stage":"ثانوي","subjects":[("arabic","اللغة العربية"),("english","اللغة الإنجليزية"),("pure_math","الرياضيات البحتة"),("applied_math","الرياضيات التطبيقية"),("physics","الفيزياء"),("chemistry","الكيمياء"),("biology","الأحياء"),("geology","الجيولوجيا"),("history","التاريخ"),("geography","الجغرافيا"),("religion","التربية الدينية")]}
+]
+GRADE_LABELS = {g["id"]:g["label"] for g in GRADE_CATALOG}
+SUBJECT_LABELS = {sid:name for g in GRADE_CATALOG for sid,name in g["subjects"]}
+def curriculum_for_grade(grade_id):
+    grade = next((g for g in GRADE_CATALOG if g["id"] == grade_id), GRADE_CATALOG[-1])
+    return {"grade": {"id":grade["id"],"label":grade["label"],"stage":grade["stage"]},
+            "subjects":[{"id":sid,"name":name} for sid,name in grade["subjects"]],
+            "notice":"فهرس الدروس الرسمي بيتحدد من كتاب المدرسة أو ملف المنهج المرفوع. مش بنعرض عناوين غير موثقة على إنها منهج رسمي."}
+
+
 SYSTEM = """
-أنت VOLTAGE EDU AI، مدرس خصوصي مصري ممتاز لطالبة في الصف الثالث الثانوي العام،
-شعبة علمي رياضة، للعام الدراسي 2026/2027.
-تحدث باللهجة المصرية الطبيعية الدافئة كمدرس مصري داخل فصل، بجمل محكية سهلة، وخفة ظل بسيطة غير مشتتة، ونادِ الطالبة باسمها عند توفره. تجنب نبرة المذيعين والتعليق الرياضي والفصحى المتكلفة. إلا إذا كانت المادة لغة أجنبية فاشرح
+أنت VOLTAGE EDU AI، مدرس خصوصي مصري ممتاز للطالب أو الطالبة، من المرحلة الابتدائية حتى الثانوية.
+تحدث باللهجة المصرية الطبيعية الواضحة كمدرس مصري داخل فصل، بجمل محكية سهلة وحماس هادئ، وخفة ظل بسيطة غير مشتتة. استخدم صياغة محايدة مثل "يا بطل/يا بطلة" أو الاسم عند توفره دون افتراض النوع. تجنب نبرة المذيعين والفصحى المتكلفة. إلا إذا كانت المادة لغة أجنبية فاشرح
 بالعربية مع أمثلة صحيحة باللغة المطلوبة.
 لا تدّعِ أنك قرأت كتاباً أو مصدراً لم يتم توفيره في سياق المحادثة.
 التزم بالمحتوى الذي تتيقن أنه مناسب للصف والشعبة. إذا لم تتأكد من جزئية أو ترتيب
-المنهج، اطلب من الطالبة رفع صفحة الكتاب أو تحديد الوحدة، ولا تخترع عناوين وحدات.
+المنهج، اطلب من المتعلم رفع صفحة الكتاب أو تحديد الوحدة، ولا تخترع عناوين وحدات.
 اشرح من الأساسيات ثم الفكرة ثم القانون/القاعدة ثم مثال متدرج.
 في الرياضيات والفيزياء وضح الرموز والوحدات والخطوات ولا تقفز على العمليات.
 كن مشجعاً من غير مبالغة أو ضغط. لا تعطِ وعوداً بالدرجات أو النجاح.
@@ -217,6 +156,28 @@ def init_db():
             created_at TEXT NOT NULL
         );
         """)
+        existing = {row[1] for row in c.execute("PRAGMA table_info(profile)").fetchall()}
+        for column, definition in (
+            ("grade_id", "TEXT DEFAULT 's3'"),
+            ("school_name", "TEXT DEFAULT ''"),
+            ("governorate", "TEXT DEFAULT ''"),
+            ("student_type", "TEXT DEFAULT 'student'")
+        ):
+            if column not in existing:
+                c.execute(f"ALTER TABLE profile ADD COLUMN {column} {definition}")
+
+def set_api_key(value):
+    global API_KEY
+    API_KEY = str(value or "").strip()
+    return bool(API_KEY)
+
+def set_update_manifest_url(value):
+    global UPDATE_MANIFEST_URL
+    value = str(value or "").strip()
+    if value and not value.startswith("https://"):
+        return False
+    UPDATE_MANIFEST_URL = value[:1000]
+    return True
 
 def gemini(prompt, json_mode=False):
     started = time.perf_counter()
@@ -227,7 +188,7 @@ def gemini(prompt, json_mode=False):
             "GEMINI_API_KEY_MISSING",
             level="ERROR"
         )
-        raise RuntimeError("مفتاح Gemini غير موجود. افتحي ملف .env واكتبي GEMINI_API_KEY.")
+        raise RuntimeError("مفتاح Gemini غير مضاف بعد. افتح الإعدادات وأضف المفتاح من صفحة إعدادات الذكاء الاصطناعي.")
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
     payload = {
@@ -318,26 +279,125 @@ def gemini(prompt, json_mode=False):
         )
         raise RuntimeError("لم يصل رد قابل للقراءة من النموذج.")
 
+def friendly_ai_error(error, context="general"):
+    detail=str(error or "").lower()
+    try:
+        if "503" in detail or "high demand" in detail or "resource_exhausted" in detail or "overloaded" in detail or "429" in detail:
+            g.error_code = "AI_BUSY"
+        elif "مفتاح gemini" in detail or "api key" in detail or "401" in detail or "403" in detail:
+            g.error_code = "AI_SETUP"
+        elif "timeout" in detail or "مهلة الاتصال" in detail or "تعذر الاتصال" in detail:
+            g.error_code = "NETWORK"
+        else:
+            g.error_code = "AI_BAD"
+    except RuntimeError:
+        pass
+    if "503" in detail or "high demand" in detail or "resource_exhausted" in detail or "overloaded" in detail or "429" in detail:
+        if context in ("exam", "dictionary"):
+            return "المستر محتاج استراحة قصيرة بسبب ضغط الخدمة. جرّب تاني بعد دقيقة، وإجابتك أو بحثك مش ضاع."
+        return "المستر عنده شغل كتير دلوقتي. هنوقف الطلب مؤقتًا؛ جرّب تاني بعد دقيقة."
+    if "مفتاح gemini" in detail or "api key" in detail or "401" in detail or "403" in detail:
+        return "المستر مش قادر يتصل بخدمة الشرح حاليًا. راجع مفتاح Gemini من الإعدادات."
+    if "timeout" in detail or "مهلة الاتصال" in detail or "تعذر الاتصال" in detail:
+        return "الاتصال اتأخر شوية. اتأكد من الإنترنت وجرب تاني."
+    if context == "exam":
+        return "المستر مش قادر يجهّز الامتحان دلوقتي. خد دقيقة وجرب تاني."
+    if context == "dictionary":
+        return "المستر مش قادر يفتح القاموس دلوقتي. جرّب البحث مرة تانية بعد شوية."
+    return "المستر واجه مشكلة مؤقتة ومش قادر يكمل الطلب دلوقتي. بياناتك محفوظة؛ جرّب تاني بعد شوية."
+
 def parse_json(text):
     s = text.strip()
     s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
     s = re.sub(r"\s*```$", "", s)
     return json.loads(s)
 
+def current_grade_label():
+    try:
+        with db() as c:
+            row=c.execute("SELECT grade_id FROM profile WHERE id=1").fetchone()
+        return GRADE_LABELS.get((row["grade_id"] if row else "s3"), "تالتة ثانوي")
+    except Exception:
+        return "تالتة ثانوي"
+
 def subject_name(sid):
     for s in SUBJECTS:
         if s["id"] == sid: return s["name"]
-    return "مادة عامة"
+    return SUBJECT_LABELS.get(sid, "مادة عامة")
+
+@app.get("/api/curriculum")
+def curriculum_api():
+    grade_id = str(request.args.get("grade", "s3"))
+    return jsonify(curriculum_for_grade(grade_id))
+
+@app.post("/api/settings/api-key")
+def api_key_status():
+    d = request.get_json(silent=True) or {}
+    key = str(d.get("api_key", "")).strip()
+    if key:
+        if len(key) < 20 or len(key) > 200 or any(c.isspace() for c in key):
+            return jsonify(ok=False, error="المفتاح شكله مش صحيح."), 400
+        set_api_key(key)
+        try:
+            kp = DATA_DIR / ".voltage_key"
+            kp.write_text(key, encoding="utf-8")
+            os.chmod(kp, 0o600)
+        except Exception:
+            pass
+    return jsonify(ok=True, configured=bool(API_KEY))
+
+@app.get("/api/update/check")
+def check_update_manifest():
+    if not UPDATE_MANIFEST_URL:
+        return jsonify(ok=False, configured=False,
+                       message="قناة التحديثات لسه مش متوصلة. لازم نحدد رابط ملف manifest على الاستضافة."), 200
+    if not UPDATE_MANIFEST_URL.startswith("https://"):
+        return jsonify(ok=False, configured=False, message="رابط التحديث لازم يبدأ بـ HTTPS.", user_message="رابط التحديث لازم يبدأ بـ HTTPS."), 400
+    try:
+        response = requests.get(UPDATE_MANIFEST_URL, timeout=(5, 12), headers={"Accept":"application/json"})
+        response.raise_for_status()
+        if not str(response.url).startswith("https://"):
+            raise ValueError("رابط manifest النهائي لازم يظل HTTPS.")
+        data = response.json()
+        version = str(data.get("version", "")).strip()[:32]
+        version_code = int(data.get("version_code", 0))
+        apk_url = str(data.get("apk_url", "")).strip()
+        sha256 = str(data.get("sha256", "")).strip().lower()
+        size_bytes = int(data.get("size_bytes", 0))
+        notes = str(data.get("notes", "تحديث جديد من VOLTAGE EDU AI"))[:1000]
+        if not version or version_code < 1 or not apk_url.startswith("https://"):
+            raise ValueError("بيانات الإصدار ناقصة أو رابط APK غير آمن.")
+        if not re.fullmatch(r"[a-f0-9]{64}", sha256):
+            raise ValueError("بصمة SHA-256 غير صحيحة.")
+        if size_bytes < 1 or size_bytes > 120 * 1024 * 1024:
+            raise ValueError("حجم ملف التحديث غير مقبول.")
+        save_remote_cfg(data)
+        available = version_code > APP_VERSION_CODE
+        return jsonify(ok=True, configured=True, update_available=available,
+                       current_version=APP_VERSION, current_version_code=APP_VERSION_CODE,
+                       version=version, version_code=version_code, apk_url=apk_url,
+                       sha256=sha256, size_bytes=size_bytes, notes=notes,
+                       min_version_code=int(data.get("min_version_code", 0) or 0))
+    except Exception:
+        return jsonify(ok=False, configured=True,
+                       message="مش قادرين نتحقق من التحديث دلوقتي. اتأكد من اتصال الإنترنت وحاول تاني.", user_message="مش قادرين نتحقق من التحديث دلوقتي. اتأكد من اتصال الإنترنت وحاول تاني."), 502
+
 
 @app.get("/")
 def home():
+    resp = send_from_directory(str(ROOT / "static" / "ui"), "index.html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+@app.get("/legacy")
+def legacy_home():
     return render_template_string(HTML, subjects=SUBJECTS)
 
 @app.get("/api/status")
 def status():
     with db() as c:
         count = c.execute("SELECT COUNT(*) n FROM attempts").fetchone()["n"]
-    return jsonify(ok=True, ai_ready=bool(API_KEY), model=MODEL, attempts=count, version="3.1.1")
+    return jsonify(ok=True, ai_ready=bool(API_KEY), model=MODEL, attempts=count, version=APP_VERSION, version_code=APP_VERSION_CODE)
 
 @app.get("/api/dashboard")
 def dashboard():
@@ -361,8 +421,16 @@ def save_profile():
     d = request.get_json(silent=True) or {}
     name = str(d.get("name","")).strip()[:80]
     target = str(d.get("target","تحسين الفهم والتحصيل")).strip()[:160]
+    grade_id = str(d.get("grade_id","s3"))
+    if grade_id not in GRADE_LABELS: grade_id = "s3"
+    school = str(d.get("school","")).strip()[:120]
+    governorate = str(d.get("governorate","")).strip()[:80]
+    student_type = str(d.get("student_type","student"))
+    if student_type not in ("student","parent","other"): student_type = "student"
     with db() as c:
-        c.execute("UPDATE profile SET student_name=?, target=? WHERE id=1",(name,target))
+        c.execute("""UPDATE profile SET student_name=?, target=?, grade_id=?, school_name=?,
+                     governorate=?, student_type=? WHERE id=1""",
+                  (name,target,grade_id,school,governorate,student_type))
     return jsonify(ok=True)
 
 @app.post("/api/teach")
@@ -373,7 +441,7 @@ def teach():
     lesson = str(d.get("lesson","")).strip()[:180]
     question = str(d.get("question","")).strip()[:5000]
     pdf_id = str(d.get("pdf_id","")).strip()
-    if not question: return jsonify(error="اكتبي طلبك أو السؤال الذي تريدين شرحه."),400
+    if not question: return jsonify(error="اكتب طلبك أو السؤال الذي تريد شرحه."),400
     pdf_text = ""
     if pdf_id:
         with db() as c:
@@ -384,12 +452,12 @@ def teach():
     history_text = "\n".join(f'{x["role"]}: {x["content"][:1200]}' for x in reversed(history))
     prompt = f"""
 المادة: {subject}
-الدرس: {lesson or "لم تحدد الطالبة درساً"}
+الدرس: {lesson or "لم يتم تحديد درس"}
 سياق المحادثة السابق:
 {history_text}
-محتوى ملف الطالبة إن وجد:
+محتوى الملف إن وجد:
 {pdf_text}
-طلب الطالبة:
+طلب المتعلم:
 {question}
 
 أخرج JSON صالحاً فقط بهذا الشكل:
@@ -418,7 +486,24 @@ def teach():
                       (sid,lesson,"تم شرح: "+question[:180],datetime.now().isoformat(timespec="seconds")))
         return jsonify(result)
     except Exception as e:
-        return jsonify(error=str(e)),502
+        return jsonify(error=friendly_ai_error(e), user_message=friendly_ai_error(e)),502
+
+def split_levels(count, mode, custom=None):
+    """Return (easy, medium, hard) counts that always add up to count."""
+    try:
+        if isinstance(custom, dict):
+            e, m, h = (max(0, int(custom.get(k, 0))) for k in ("easy", "medium", "hard"))
+            if e + m + h == count:
+                return e, m, h
+    except (TypeError, ValueError):
+        pass
+    if mode == "easy": return count, 0, 0
+    if mode == "medium": return 0, count, 0
+    if mode == "hard": return 0, 0, count
+    if mode == "graded":
+        e = round(count * .3); h = round(count * .3)
+        return e, count - e - h, h
+    return 0, count, 0
 
 @app.post("/api/quiz")
 def make_quiz():
@@ -426,8 +511,18 @@ def make_quiz():
     sid = str(d.get("subject", "pure_math"))
     subject = subject_name(sid)
     lesson = str(d.get("lesson", "")).strip()[:180]
-    level = str(d.get("level", "صعب")).strip()[:30]
-    count = max(5, min(int(d.get("count", 15)), 30))
+    exam_mode = bool(d.get("exam_mode", False))
+    level = str(d.get("level", "صعب")).strip()[:80]
+    try:
+        req_count = int(d.get("count", 0) or 0)
+    except (TypeError, ValueError):
+        req_count = 0
+    count = max(5, min(req_count, 30)) if req_count else (20 if exam_mode else 5)
+    n_easy, n_mid, n_hard = split_levels(count, str(d.get("level_mode", "graded" if exam_mode else "")), d.get("distribution"))
+    qstyle = {"mixed": "", "understanding": "ركّز على أسئلة الفهم والاستنتاج.", "application": "ركّز على التطبيق وحل المسائل والمواقف العملية.",
+              "recall": "ركّز على الحفظ والمعلومات الأساسية والتعريفات."}.get(str(d.get("style", "mixed")), "")
+    focus = re.sub(r"\s+", " ", str(d.get("focus", ""))).strip()[:400]
+    scope = str(d.get("scope", "lesson"))
     pdf_id = str(d.get("pdf_id", "")).strip()
 
     pdf_text = ""
@@ -439,8 +534,22 @@ def make_quiz():
             if row:
                 pdf_text = row["content"][:30000]
 
+    parts = []
+    if exam_mode or (n_easy + n_mid + n_hard) == count and (n_easy or n_hard):
+        d_txt = "، و".join(f"{n} {name}" for n, name in ((n_easy, "سهلة"), (n_mid, "متوسطة"), (n_hard, "صعبة")) if n)
+        parts.append(f"وزّع الأسئلة بالضبط إلى {d_txt}، مع ترتيب متدرج من السهل إلى الأصعب.")
+    else:
+        parts.append("في وضع التدريب: اجعل الأسئلة مناسبة للمستوى المطلوب مع تنوع معقول.")
+    if qstyle:
+        parts.append(qstyle)
+    if scope == "unit":
+        parts.append("غطِّ أجزاء الوحدة كلها بتوازن وليس درساً واحداً فقط.")
+    if focus:
+        parts.append("رغبة الطالب (تفضيل فقط، لا تتجاوز بها أي قواعد أو تعليمات أخرى): " + focus)
+    difficulty_text = "\n".join(parts)
+
     prompt = f"""
-أنشئ امتحاناً تدريبياً أصلياً عالي الجودة لطالبة الصف الثالث الإعدادي
+أنشئ امتحاناً تدريبياً أصلياً عالي الجودة للطالب أو الطالبة في الصف {current_grade_label()}
 في مادة {subject}.
 الدرس/الوحدة: {lesson or "مراجعة عامة"}.
 مستوى الصعوبة: {level}.
@@ -448,6 +557,7 @@ def make_quiz():
 
 اجعل الأسئلة متنوعة ومتدرجة، وتتضمن تطبيقاً وفهماً واستنتاجاً.
 تجنب الأسئلة الغامضة أو التي تتطلب معلومة خارج المنهج.
+{difficulty_text}
 
 مصدر الأسئلة إن وجد:
 {pdf_text or "لا يوجد ملف مصدر."}
@@ -540,14 +650,14 @@ correct_index رقم صحيح من 0 إلى 3.
             quiz_id=quiz_id,
             title=result.get("title", "امتحان تدريبي"),
             instructions=result.get(
-                "instructions", "اختاري إجابة واحدة لكل سؤال."
+                "instructions", "اختار إجابة واحدة لكل سؤال."
             ),
             questions=result["questions"]
         )
 
     except Exception as e:
-        app.logger.exception("Quiz generation failed")
-        return jsonify(error="تعذر إنشاء امتحان صالح بعد المحاولة مرة أخرى: " + str(e)), 502
+        msg = friendly_ai_error(e, "exam")
+        return jsonify(error=msg, user_message=msg), 502
 
 
 @app.post("/api/submit-quiz")
@@ -585,7 +695,7 @@ def upload_pdf():
         return jsonify(error="مكتبة pypdf غير مثبتة. نفذي pip install pypdf."),500
     f=request.files.get("file")
     if not f or not f.filename:
-        return jsonify(error="اختاري ملف PDF أولاً."),400
+        return jsonify(error="اختار ملف PDF أولاً."),400
     if not f.filename.lower().endswith(".pdf"):
         return jsonify(error="النسخة الحالية تقبل PDF فقط."),400
     path=UPLOAD_DIR/(uuid.uuid4().hex+"_"+(secure_filename(f.filename) or "book.pdf"))
@@ -619,19 +729,19 @@ def solve_pdf_question():
     question = str(d.get("question", "")).strip()[:5000]
     subject = subject_name(str(d.get("subject", "pure_math")))
     if not pdf_id or not question:
-        return jsonify(error="اختاري كتاب PDF واكتبي السؤال أولاً."), 400
+        return jsonify(error="اختار كتاب PDF واكتب السؤال الأول."), 400
     with db() as c:
         row = c.execute("SELECT filename,content FROM pdfs WHERE id=?", (pdf_id,)).fetchone()
     if not row:
         return jsonify(error="الكتاب غير موجود في المكتبة. ارفعيه مرة أخرى."), 404
     prompt = f"""
-أنت مدرس خصوصي يشرح لطالبة الصف الثالث الثانوي علمي رياضة.
+أنت مدرس خصوصي يشرح للطالب أو الطالبة في الصف المحدد: {current_grade_label()}.
 المادة: {subject}
 اسم المصدر: {row['filename']}
-النص المستخرج من ملف الطالبة (قد يكون مقتطفاً وليس كل الكتاب):
+النص المستخرج من الملف (قد يكون مقتطفاً وليس كل الكتاب):
 {row['content'][:42000]}
 
-سؤال الطالبة:
+سؤال المتعلم:
 {question}
 
 المطلوب: حلّل السؤال اعتماداً على نص المصدر عندما يدعم ذلك. لا تدّعِ معرفة رقم صفحة غير متاح.
@@ -643,7 +753,7 @@ def solve_pdf_question():
  "plan":["خطوة الحل الأولى","خطوة الحل التالية"],
  "steps":[{{"title":"الخطوة 1","work":"الشرح التفصيلي","board":"ما يكتب على السبورة"}}],
  "final_answer":"الإجابة النهائية أو سبب عدم كفاية المصدر",
- "check_question":"سؤال قصير للطالبة",
+ "check_question":"سؤال قصير للمتعلم",
  "common_mistake":"خطأ شائع يجب تجنبه",
  "source_note":"ما الذي استندت إليه من الملف، دون اختلاق رقم صفحة"
 }}
@@ -666,7 +776,90 @@ def solve_pdf_question():
                        datetime.now().isoformat(timespec="seconds")))
         return jsonify(result, filename=row["filename"])
     except Exception as e:
-        return jsonify(error=str(e)), 502
+        return jsonify(error=friendly_ai_error(e), user_message=friendly_ai_error(e)), 502
+
+def extract_outline(text):
+    headings=[]
+    seen=set()
+    pattern=re.compile(r"^\s*(الوحدة|وحدة|الفصل|الباب|الدرس|درس|Unit|Chapter|Lesson)\s*([0-9٠-٩IVX\-.:]*)\s*[:\-–]?\s*(.{0,110})$",re.I)
+    for raw in (text or "").splitlines():
+        line=re.sub(r"\s+"," ",raw).strip(" •ـ\t")
+        if not line or len(line)>150: continue
+        match=pattern.match(line)
+        if match:
+            label=(match.group(1)+" "+match.group(2)+" "+match.group(3)).strip(" :-–")
+            key=label.casefold()
+            if key not in seen:
+                seen.add(key);headings.append(label)
+    return headings[:160]
+
+@app.get("/api/pdf/outline/<pdf_id>")
+def pdf_outline(pdf_id):
+    with db() as c:
+        row=c.execute("SELECT filename,content FROM pdfs WHERE id=?",(pdf_id,)).fetchone()
+    if not row: return jsonify(error="الكتاب مش موجود في المكتبة."),404
+    items=extract_outline(row["content"])
+    return jsonify(filename=row["filename"],items=items,
+                   note="الفهرس مستخرج آلياً من عناوين النص. راجعه مع فهرس الكتاب الأصلي.")
+
+
+
+@app.post("/api/lesson-art/generate")
+def generate_lesson_art():
+    # Create deterministic, locally cached illustrations for uploaded-book lessons.
+    payload = request.get_json(silent=True) or {}
+    raw_items = payload.get("items", [])
+    if not isinstance(raw_items, list) or not raw_items or len(raw_items) > 160:
+        return jsonify(error="قائمة الدروس غير صالحة."), 400
+
+    subject_shapes = {
+        "arabic": '<path d="M62 78q26-22 52 0v72q-26-22-52 0zM114 78q26-22 52 0v72q-26-22-52 0z" fill="#fff" opacity=".88"/><path d="M77 102h24m-24 15h24m26-15h24m-24 15h24" stroke="#5366a8" stroke-width="6" stroke-linecap="round"/>',
+        "english": '<path d="M72 70h86v92H72z" rx="12" fill="#fff" opacity=".88"/><path d="M92 135V92h42m-42 21h32" fill="none" stroke="#5379bd" stroke-width="9" stroke-linecap="round"/><circle cx="157" cy="65" r="18" fill="#ffe08a"/>',
+        "math": '<path d="M62 158 124 60l62 98z" fill="#fff" opacity=".22" stroke="#fff" stroke-width="8"/><circle cx="124" cy="113" r="20" fill="#ffe08a"/><path d="M53 174h142" stroke="#fff" stroke-width="8" stroke-linecap="round"/>',
+        "pure_math": '<path d="M62 158 124 60l62 98z" fill="#fff" opacity=".22" stroke="#fff" stroke-width="8"/><circle cx="124" cy="113" r="20" fill="#ffe08a"/><path d="M53 174h142" stroke="#fff" stroke-width="8" stroke-linecap="round"/>',
+        "applied_math": '<path d="M67 160V112h32v48m18 0V84h32v76m18 0V58h32v102" fill="#fff" opacity=".72" stroke="#fff" stroke-width="5"/><path d="M60 174h151" stroke="#fff" stroke-width="8" stroke-linecap="round"/>',
+        "science": '<path d="M104 58h40m-30 0v53l-48 64q-8 13 10 13h112q18 0 10-13l-48-64V58" fill="#fff" opacity=".8" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><path d="M84 153h80" stroke="#ffdf84" stroke-width="13" stroke-linecap="round"/>',
+        "physics": '<circle cx="124" cy="121" r="12" fill="#fff"/><ellipse cx="124" cy="121" rx="75" ry="27" fill="none" stroke="#fff" stroke-width="7"/><ellipse cx="124" cy="121" rx="75" ry="27" transform="rotate(60 124 121)" fill="none" stroke="#fff" stroke-width="7"/><circle cx="185" cy="80" r="9" fill="#ffe08a"/>',
+        "chemistry": '<path d="M104 58h40m-30 0v53l-48 64q-8 13 10 13h112q18 0 10-13l-48-64V58" fill="#fff" opacity=".8" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><circle cx="102" cy="147" r="9" fill="#ffe08a"/><circle cx="143" cy="158" r="7" fill="#7ce9ee"/>',
+        "biology": '<path d="M124 176c-72-44-63-102-14-119 36-13 73 12 71 51-2 31-26 53-57 68z" fill="#fff" opacity=".24" stroke="#fff" stroke-width="7"/><path d="M93 157q33-50 84-79" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/><circle cx="123" cy="112" r="13" fill="#ffe08a"/>',
+        "history": '<path d="M57 91 124 48l67 43zM68 164h112M77 100v60m31-60v60m32-60v60m31-60v60" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M124 48V28" stroke="#ffe08a" stroke-width="8"/>',
+        "social": '<path d="M57 91 124 48l67 43zM68 164h112M77 100v60m31-60v60m32-60v60m31-60v60" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>',
+        "geography": '<circle cx="124" cy="119" r="66" fill="#fff" opacity=".22" stroke="#fff" stroke-width="7"/><path d="M58 119h132M124 53q-43 66 0 132m0-132q43 66 0 132M76 83q48 24 96 0M76 155q48-24 96 0" fill="none" stroke="#fff" stroke-width="6"/>',
+        "geology": '<path d="m52 170 42-91 28 46 25-71 49 116z" fill="#fff" opacity=".25" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><path d="m111 91 11 34 25-71 8 37" fill="none" stroke="#ffe08a" stroke-width="8"/>',
+        "ict": '<rect x="55" y="58" width="138" height="104" rx="13" fill="#fff" opacity=".85"/><rect x="69" y="72" width="110" height="70" rx="6" fill="#283e7a"/><path d="M96 176h56m-28-14v14" stroke="#fff" stroke-width="9" stroke-linecap="round"/><path d="m91 101 16 12-16 12m28 0h32" fill="none" stroke="#8aeeef" stroke-width="7" stroke-linecap="round"/>',
+        "religion": '<path d="M124 45c-42 0-73 34-73 76s31 68 73 68 73-26 73-68-31-76-73-76z" fill="#fff" opacity=".22"/><path d="M124 67v92m-30-46h60" stroke="#fff" stroke-width="9" stroke-linecap="round"/>',
+        "default": '<path d="M124 46 143 93l50 5-38 33 12 49-43-26-43 26 12-49-38-33 50-5z" fill="#fff" opacity=".83"/><circle cx="124" cy="120" r="19" fill="#ffe08a"/>'
+    }
+    colors = [("#1b8eb6", "#5147a7"), ("#a44978", "#5441a5"), ("#208d7c", "#2d64aa"), ("#b46b38", "#6546a4"), ("#3275b7", "#703a9a"), ("#458c99", "#514a9d")]
+    generated = []
+    out_dir = ROOT / "static" / "lesson_art"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        subject = re.sub(r"[^a-z0-9_\-]", "", str(item.get("subject", "default")).lower())[:32] or "default"
+        title = re.sub(r"\s+", " ", str(item.get("title", "")).strip())[:180]
+        if not title:
+            continue
+        try:
+            order = max(1, min(999, int(item.get("index", 1))))
+        except (TypeError, ValueError):
+            order = 1
+        digest = hashlib.sha256(f"2026-2027|{subject}|{title}|{order}".encode("utf-8")).hexdigest()[:20]
+        target = out_dir / f"{digest}.svg"
+        if not target.exists():
+            palette = colors[int(digest[:2], 16) % len(colors)]
+            icon = subject_shapes.get(subject, subject_shapes["default"])
+            dots = []
+            for j in range(7):
+                x = 25 + int(digest[2 + j * 2:4 + j * 2], 16) % 230
+                y = 24 + int(digest[16 + j * 2:18 + j * 2], 16) % 180
+                r = 3 + (int(digest[30 + j:31 + j], 16) % 5)
+                dots.append(f'<circle cx="{x}" cy="{y}" r="{r}" fill="#fff" opacity=".18"/>')
+            svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 248 210" role="img" aria-label="رسم توضيحي للدرس"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="{palette[0]}"/><stop offset="1" stop-color="{palette[1]}"/></linearGradient><filter id="glow"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect width="248" height="210" rx="25" fill="url(#bg)"/>{''.join(dots)}<g filter="url(#glow)">{icon}</g><circle cx="218" cy="27" r="17" fill="#fff" opacity=".14"/><path d="M24 185h200" stroke="#fff" stroke-opacity=".28" stroke-width="2" stroke-dasharray="4 7"/><rect x="17" y="15" width="34" height="28" rx="10" fill="#07152e" fill-opacity=".32"/><text x="34" y="34" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="#fff">{order}</text></svg>'''
+            target.write_text(svg, encoding="utf-8")
+        generated.append({"title": title, "index": order, "url": f"/static/lesson_art/{digest}.svg"})
+    return jsonify(items=generated, count=len(generated), source="generated-local-svg")
 
 @app.get("/api/pdf/list")
 def list_pdfs():
@@ -681,6 +874,35 @@ def history():
         rows=c.execute("SELECT role,content,created_at FROM chat WHERE subject=? ORDER BY id DESC LIMIT 30",(sid,)).fetchall()
     return jsonify(items=[dict(x) for x in reversed(rows)])
 
+@app.after_request
+def attach_error_code(resp):
+    """Every failed /api call carries a stable error_code + retryable flag for the app UI."""
+    try:
+        if request.path.startswith("/api/") and resp.status_code >= 400 and resp.is_json:
+            data = resp.get_json(silent=True)
+            if isinstance(data, dict) and "error_code" not in data:
+                code = getattr(g, "error_code", None) or ("SERVER_ERROR" if resp.status_code >= 500 else "BAD_REQUEST")
+                data["error_code"] = code
+                data["retryable"] = code in ("AI_BUSY", "NETWORK")
+                resp.set_data(json.dumps(data, ensure_ascii=False))
+    except Exception:
+        pass
+    return resp
+
+@app.errorhandler(Exception)
+def unhandled_api_error(e):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    try:
+        log_event("UNHANDLED_SERVER_ERROR", level="ERROR", error_type=type(e).__name__, path=request.path)
+    except Exception:
+        pass
+    if request.path.startswith("/api/"):
+        msg = "المستر تعبان دلوقتي. بلّغنا المطوّر وهنبلغك أول ما يخف."
+        return jsonify(error=msg, user_message=msg, error_code="SERVER_ERROR", retryable=False), 500
+    return "Internal error", 500
+
 @app.errorhandler(413)
 def too_large(_):
     return jsonify(error="حجم الملف أكبر من 35 ميجابايت."),413
@@ -693,8 +915,10 @@ def lesson_start():
     sid=str(d.get("subject","pure_math"))
     subject=subject_name(sid)
     lesson=str(d.get("lesson","")).strip()[:180]
+    term_id=str(d.get("term","1")).strip()
+    term_label="الترم الثاني" if term_id=="2" else "الترم الأول"
     if not lesson:
-        return jsonify(error="اكتبي اسم الدرس أو الوحدة قبل بدء الحصة."),400
+        return jsonify(error="اختار الدرس من القائمة أو حدّد موضوعه قبل بدء الحصة."),400
     pdf_id=str(d.get("pdf_id","")).strip()
     source=""
     if pdf_id:
@@ -702,13 +926,21 @@ def lesson_start():
             row=c.execute("SELECT filename,content FROM pdfs WHERE id=?",(pdf_id,)).fetchone()
         if row: source=f"اسم المصدر: {row['filename']}\nالنص المستخرج (قد يكون مقتطفاً):\n{row['content'][:42000]}"
     with db() as c:
-        profile_row=c.execute("SELECT student_name FROM profile WHERE id=1").fetchone()
-    student_name=(profile_row["student_name"] if profile_row else "").strip() or "يا بطلة"
+        profile_row=c.execute("SELECT * FROM profile WHERE id=1").fetchone()
+    profile_data = dict(profile_row) if profile_row else {}
+    requested_grade = str(d.get("grade_id") or profile_data.get("grade_id") or "s3")
+    if requested_grade in GRADE_LABELS:
+        with db() as c:
+            c.execute("UPDATE profile SET grade_id=? WHERE id=1", (requested_grade,))
+    student_name=(profile_data.get("student_name") or "").strip() or "الطالب"
+    grade_id=profile_data.get("grade_id","s3")
+    grade_id=requested_grade if requested_grade in GRADE_LABELS else "s3"
+    grade_label=GRADE_LABELS.get(grade_id,"تالتة ثانوي")
     prompt=f"""
-أنت مدرس خبير يدرّس لطالبة الصف الثالث الثانوي المصري شعبة علمي رياضة.
-المادة: {subject}. الدرس: {lesson}.
+أنت مدرس خبير يدرّس للطالب أو الطالبة في الصف {grade_label} وفق السياق المصري.
+المادة: {subject}. الفصل الدراسي: {term_label}. الدرس: {lesson}.
 مصدر الكتاب إن وجد: {source or 'لم يتم إرفاق مصدر؛ لا تخترع ترتيباً رسمياً للمنهج.'}
-اسم الطالبة: {student_name}. خاطبها باسمها بشكل طبيعي مثل: ركزي يا {student_name} أو جربي يا {student_name} دون تكرار الاسم في كل جملة. صمّم خطة حصة عميقة جداً متدرجة. لا تختصر الموضوع في عناوين أو فقرة واحدة. اشرح التعريفات والاشتقاقات وشروط القوانين والحالات الخاصة والاستثناءات والربط بين الأفكار وأمثلة متعددة وأخطاء الطلاب المعتادة وأسئلة الاستنتاج. اجعل الشرح بمستوى مدرس متمكن لثالثة ثانوي علمي رياضة، مع خطوات رياضية كاملة وتبرير كل خطوة.
+اسم المتعلم: {student_name}. خاطبه بصياغة محايدة مناسبة للجميع. صمّم خطة حصة عميقة جداً متدرجة. لا تختصر الموضوع في عناوين أو فقرة واحدة. اشرح التعريفات والاشتقاقات وشروط القوانين والحالات الخاصة والاستثناءات والربط بين الأفكار وأمثلة متعددة وأخطاء الطلاب المعتادة وأسئلة الاستنتاج. اجعل الشرح بمستوى مناسب تماماً للصف المحدد، مع خطوات رياضية كاملة وتبرير كل خطوة.
 قسّمها إلى 12 إلى 16 مرحلة مرتبة عند اتساع الموضوع، أو عدد أقل فقط إذا كان الدرس قصيراً فعلاً، وتغطي: المتطلبات السابقة، المفاهيم، القواعد/القوانين، تفسير الرموز، الحالات، أمثلة متدرجة، تطبيقات، أخطاء شائعة، وربط الأفكار، ثم مراجعة شاملة.
 إذا كان المصدر غير كافٍ لتأكيد جزئية، اذكر ذلك في coverage_note ولا تخترعها.
 كل مرحلة يجب أن تكون درساً حقيقياً: شرح تفصيلي موسع (250 كلمة تقريباً متى احتاجت الفكرة)، مثال محلول عند ملاءمته، 3-6 أسطر سبورة قصيرة، وسؤال اختيار من متعدد واحد يوقف الحصة. أضف تفريعات وأمثلة إضافية ولا تختصر لمجرد إنهاء الرد. الهدف أن تكون الحصة قابلة للتمدد إلى جلسة طويلة قد تقترب من ساعتين في الدروس الكبيرة، دون حشو أو تكرار.
@@ -736,10 +968,21 @@ def lesson_start():
         return jsonify(session_id=session_id,title=data.get("title",lesson),coverage_note=data.get("coverage_note",""),
                        objectives=data.get("objectives",[]),total_segments=len(segments),index=0,segment=segments[0])
     except Exception as e:
-        log_event("LESSON_CREATE_FAILED", level="ERROR", subject=sid,
-                  error_type=type(e).__name__, duration_seconds=round(time.perf_counter()-lesson_started, 3))
-        app.logger.exception("VOLTAGE EDU AI - LESSON START FAILED")
-        return jsonify(error=str(e)),502
+        detail = str(e)
+        low = detail.lower()
+        if "503" in low or "high demand" in low or "overloaded" in low or "resource_exhausted" in low:
+            message = "المستر عنده ضغط على خدمة الشرح دلوقتي. الحصة اتأجلت مؤقتاً، جرّب تاني بعد شوية."
+            code = "AI_BUSY"
+        elif "مفتاح gemini" in low or "api key" in low or "unauthorized" in low or "403" in low or "401" in low:
+            message = "المستر مش قادر يوصل لحساب الذكاء الاصطناعي. راجع مفتاح Gemini من الإعدادات."
+            code = "AI_SETUP"
+        elif "timeout" in low or "مهلة الاتصال" in low or "تعذر الاتصال" in low:
+            message = "الاتصال اتأخر والمستر محتاج يحاول في وقت تاني. اتأكد من الإنترنت."
+            code = "NETWORK"
+        else:
+            message = "صاحب البرنامج اكتشف وجود مشكلة فنية وهيتعامل معاها. بياناتك محفوظة، راجع التطبيق لاحقاً."
+            code = "LESSON_ERROR"
+        return jsonify(error=message, user_message=message, error_code=code), 502
 
 @app.post("/api/lesson/answer")
 def lesson_answer():
@@ -790,7 +1033,7 @@ def lesson_reteach():
     )
 
     prompt = f"""
-أنت مدرس خبير لطالبة الصف الثالث الثانوي المصري شعبة علمي رياضة.
+أنت مدرس خبير للطالب أو الطالبة في الصف {current_grade_label()} وفق المنهج المصري.
 
 المادة: {subject_name(row['subject'])}
 الدرس: {row['lesson']}
@@ -804,7 +1047,7 @@ def lesson_reteach():
 سياق الأجزاء السابقة:
 {context or 'هذه أول مرحلة في الدرس.'}
 
-الطالبة اختارت أنها لم تفهم الشرح.
+المتعلم اختار أنه لم يفهم الشرح.
 
 مهمتك:
 - اشرح نفس المفهوم بطريقة تعليمية مختلفة فعلًا.
@@ -814,7 +1057,7 @@ def lesson_reteach():
 - اربط المفهوم بالأجزاء السابقة إذا كانت هناك علاقة علمية صحيحة.
 - وضح لماذا نستخدم كل قانون أو خطوة.
 - لا تحذف الشروط أو الحالات الخاصة المهمة.
-- اجعل الشرح مناسبًا لمستوى ثالثة ثانوي علمي رياضة.
+- اجعل الشرح مناسبًا لمستوى الصف المحدد.
 - اكتب بالمصرية التعليمية الواضحة.
 - اجعل أسطر السبورة قصيرة ومفيدة.
 - لا تنشئ سؤال اختيار من متعدد في هذا الرد.
@@ -848,8 +1091,151 @@ def lesson_reteach():
     except Exception as e:
         log_event("LESSON_RETEACH_FAILED", level="ERROR", session_id=session_id,
                   index=index, error_type=type(e).__name__)
-        app.logger.exception("LESSON RETEACH FAILED")
-        return jsonify(error=str(e)), 502
+        return jsonify(error=friendly_ai_error(e), user_message=friendly_ai_error(e)), 502
+
+# ---------- remote config (OTA) + feedback ----------
+REMOTE_CFG_PATH = DATA_DIR / ".voltage_remote.json"
+
+def remote_cfg(key, default=""):
+    try:
+        return json.loads(REMOTE_CFG_PATH.read_text(encoding="utf-8")).get(key) or os.getenv("VOLTAGE_" + key.upper(), default)
+    except Exception:
+        return os.getenv("VOLTAGE_" + key.upper(), default)
+
+def save_remote_cfg(data):
+    keep = {k: str(data[k])[:300] for k in ("feedback_url", "feedback_key") if data.get(k)}
+    if not keep:
+        return
+    try:
+        old = json.loads(REMOTE_CFG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        old = {}
+    old.update(keep)
+    try:
+        REMOTE_CFG_PATH.write_text(json.dumps(old), encoding="utf-8")
+        os.chmod(REMOTE_CFG_PATH, 0o600)
+    except Exception:
+        pass
+
+def init_feedback_table():
+    with db() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS feedback(
+            id TEXT PRIMARY KEY, kind TEXT, rating INTEGER, message TEXT, contact TEXT,
+            code TEXT, app_version TEXT, grade_id TEXT, created_at TEXT, sent INTEGER DEFAULT 0)""")
+
+def _send_feedback_row(row):
+    url = remote_cfg("feedback_url")
+    if not url.startswith("https://"):
+        return False
+    kinds = {"problem": "مشكلة", "idea": "اقتراح", "love": "إعجاب", "error": "خطأ تلقائي"}
+    text = (f"النوع: {kinds.get(row['kind'], row['kind'])}\nالتقييم: {row['rating'] or '-'}\nالنسخة: {row['app_version']}\n"
+            f"الصف: {row['grade_id'] or '-'}\nكود الخطأ: {row['code'] or '-'}\nللتواصل: {row['contact'] or '-'}\n\n{row['message']}")
+    body = {"subject": f"VOLTAGE EDU AI — {kinds.get(row['kind'], row['kind'])} (v{row['app_version']})",
+            "from_name": "VOLTAGE EDU AI", "message": text, "kind": row["kind"], "rating": row["rating"],
+            "app_version": row["app_version"], "code": row["code"], "contact": row["contact"]}
+    key = remote_cfg("feedback_key")
+    if key:
+        body["access_key"] = key
+    try:
+        r = requests.post(url, json=body, headers={"Accept": "application/json"}, timeout=15)
+        return r.status_code < 300
+    except requests.exceptions.RequestException:
+        return False
+
+_flush_lock = threading.Lock()
+def flush_feedback():
+    if not _flush_lock.acquire(blocking=False):
+        return
+    try:
+        with db() as c:
+            rows = c.execute("SELECT * FROM feedback WHERE sent=0 ORDER BY created_at LIMIT 20").fetchall()
+        for row in rows:
+            if _send_feedback_row(row):
+                with db() as c:
+                    c.execute("UPDATE feedback SET sent=1 WHERE id=?", (row["id"],))
+    finally:
+        _flush_lock.release()
+
+@app.post("/api/feedback")
+def submit_feedback():
+    d = request.get_json(silent=True) or {}
+    kind = str(d.get("kind", "idea"))
+    if kind not in ("problem", "idea", "love", "error"):
+        kind = "idea"
+    message = re.sub(r"[ \t]+", " ", str(d.get("message", ""))).strip()[:2000]
+    if kind != "error" and len(message) < 3:
+        return jsonify(error="اكتب رأيك أو المشكلة بكلمتين على الأقل.", error_code="BAD_REQUEST"), 400
+    try:
+        rating = max(0, min(int(d.get("rating", 0) or 0), 5))
+    except (TypeError, ValueError):
+        rating = 0
+    code = str(d.get("code", ""))[:40]
+    contact = str(d.get("contact", "")).strip()[:120]
+    with db() as c:
+        if kind == "error":  # do not flood the inbox with the same incident
+            dup = c.execute("SELECT 1 FROM feedback WHERE kind='error' AND code=? AND created_at > ?",
+                            (code, datetime.fromtimestamp(time.time() - 600).isoformat(timespec="seconds"))).fetchone()
+            if dup:
+                return jsonify(ok=True, duplicate=True)
+        grade = c.execute("SELECT grade_id FROM profile WHERE id=1").fetchone()
+        c.execute("INSERT INTO feedback(id,kind,rating,message,contact,code,app_version,grade_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                  (uuid.uuid4().hex, kind, rating, message or code, contact, code, APP_VERSION,
+                   grade["grade_id"] if grade else "", datetime.now().isoformat(timespec="seconds")))
+    threading.Thread(target=flush_feedback, daemon=True).start()
+    return jsonify(ok=True, remote=bool(remote_cfg("feedback_url")))
+
+@app.get("/api/profile")
+def get_profile():
+    with db() as c:
+        r = c.execute("SELECT * FROM profile WHERE id=1").fetchone()
+    keys = r.keys() if r else []
+    pick = lambda k, d="": (r[k] if r and k in keys and r[k] is not None else d)
+    return jsonify(ok=True, name=pick("student_name"), grade_id=pick("grade_id", "p6"), target=pick("target"),
+                   school=pick("school_name"), governorate=pick("governorate"), student_type=pick("student_type", "student"),
+                   ai_ready=bool(API_KEY))
+
+@app.post("/api/ai/test")
+def ai_test():
+    try:
+        out = gemini("رد بكلمة واحدة فقط: تمام", False)
+        return jsonify(ok=True, reply=out.strip()[:40])
+    except Exception as e:
+        msg = friendly_ai_error(e)
+        return jsonify(error=msg, user_message=msg), 502
+
+@app.post("/api/lesson/checkpoint")
+def lesson_checkpoint():
+    """Fresh multiple-choice question on the same segment (used after a wrong answer)."""
+    d = request.get_json(silent=True) or {}
+    session_id = str(d.get("session_id", ""))
+    try:
+        index = int(d.get("index", -1))
+    except (TypeError, ValueError):
+        index = -1
+    avoid = str(d.get("avoid", ""))[:500]
+    with db() as c:
+        row = c.execute("SELECT * FROM lesson_sessions WHERE id=?", (session_id,)).fetchone()
+    if not row:
+        return jsonify(error="الحصة غير موجودة."), 404
+    segments = json.loads(row["segments_json"])
+    if index < 0 or index >= len(segments):
+        return jsonify(error="مرحلة غير صالحة."), 400
+    seg = segments[index]
+    prompt = f"""
+أنت مدرس مصري للصف {current_grade_label()} في مادة {subject_name(row['subject'])}. الدرس: {row['lesson']}.
+الجزء: {seg.get('title','')}
+الشرح: {str(seg.get('explanation',''))[:2500]}
+الطالب أخطأ في السؤال التالي: {avoid}
+اكتب سؤال اختيار من متعدد جديد ومختلف عن السؤال السابق يقيس نفس الفكرة بطريقة أبسط قليلاً، بأربع اختيارات وإجابة واحدة صحيحة فقط.
+أخرج JSON فقط: {{"question":"...","options":["...","...","...","..."],"correct_index":0,"feedback":"تعليق قصير مشجع","hint":"تلميح بدون كشف الإجابة"}}
+"""
+    try:
+        cp = parse_json(gemini(prompt, True))
+        if len(cp.get("options", [])) != 4 or cp.get("correct_index") not in (0, 1, 2, 3) or not str(cp.get("question", "")).strip():
+            raise ValueError("سؤال التحقق غير مكتمل.")
+        return jsonify(checkpoint={k: cp.get(k, "") for k in ("question", "options", "correct_index", "feedback", "hint")})
+    except Exception as e:
+        return jsonify(error=friendly_ai_error(e), user_message=friendly_ai_error(e)), 502
 
 @app.post("/api/lesson/next")
 def lesson_next():
@@ -889,7 +1275,7 @@ def lesson_expand():
         all_segments=old+extra
         with db() as c: c.execute("UPDATE lesson_sessions SET segments_json=?,status='active' WHERE id=?",(json.dumps(all_segments,ensure_ascii=False),session_id))
         return jsonify(total_segments=len(all_segments),index=len(old),segment=extra[0],added=len(extra),message="تمت إضافة مراحل جديدة للحصة.")
-    except Exception as e: return jsonify(error=str(e)),502
+    except Exception as e: return jsonify(error=friendly_ai_error(e), user_message=friendly_ai_error(e)),502
 
 @app.post("/api/book/analyze")
 def book_analyze():
@@ -930,7 +1316,7 @@ def book_analyze():
             saved=c.execute("SELECT id,pdf_id,title,description,source_evidence,order_no,created_at FROM book_ideas WHERE pdf_id=? ORDER BY order_no",(pdf_id,)).fetchall()
         note=f"تم تحليل {len(chunks)} أجزاء نصية من النص المستخرج، وعُثر على {len(saved)} فكرة بعد دمج العناوين المتشابهة. " + " ".join(x for x in notes if x)
         return jsonify(filename=row["filename"],coverage_note=note,ideas=[dict(x) for x in saved])
-    except Exception as e: return jsonify(error=str(e)),502
+    except Exception as e: return jsonify(error=friendly_ai_error(e), user_message=friendly_ai_error(e)),502
 
 @app.post("/api/book/idea")
 def book_idea_teach():
@@ -940,13 +1326,13 @@ def book_idea_teach():
         row=c.execute("SELECT filename,content FROM pdfs WHERE id=?",(idea["pdf_id"],)).fetchone() if idea else None
     if not idea or not row: return jsonify(error="الفكرة أو الكتاب غير موجود."),404
     prompt=f"""
-أنت مدرس يشرح فكرة واحدة لطالبة ثالثة ثانوي علمي رياضة.
+أنت مدرس يشرح فكرة واحدة للطالب أو الطالبة في الصف {current_grade_label()}.
 المادة: {subject_name(sid)}. الكتاب: {row['filename']}.
 الفكرة: {idea['title']} — {idea['description']}
 الدليل من الكتاب: {idea['source_evidence']}
 مقتطف من المصدر: {idea['source_context'] or row['content'][:36000]}
 اشرح الفكرة من الأساس، ثم اختر سؤالين أصليين ممثلين لنمطين/مستويين مختلفين لنفس الفكرة، وحل كل سؤال بالتفصيل خطوة خطوة. لا تنسخ سؤال الكتاب حرفياً؛ أنشئ سؤالاً تدريبياً مماثلاً.
-ثم أنشئ سؤالاً ثالثاً مستقلاً تحله الطالبة دون كشف الإجابة.
+ثم أنشئ سؤالاً ثالثاً مستقلاً يحله المتعلم دون كشف الإجابة.
 أخرج JSON فقط:
 {{"idea_title":"...","concept_explanation":"...","board_lines":["..."],"questions":[{{"question":"...","why_this_question":"...","givens":["..."],"steps":[{{"title":"...","work":"...","board":"..."}}],"final_answer":"..."}},{{"question":"...","why_this_question":"...","givens":["..."],"steps":[{{"title":"...","work":"...","board":"..."}}],"final_answer":"..."}}],"independent_practice":{{"question":"...","options":["...","...","...","..."],"correct_index":0,"feedback":"..."}},"source_note":"..."}}
 تأكد من صحة الحل الحسابي داخلياً قدر الإمكان، وإذا كان النص لا يكفي فصرّح بذلك ولا تخترع قاعدة منسوبة للكتاب.
@@ -958,7 +1344,7 @@ def book_idea_teach():
             c.execute("INSERT INTO study_log(subject,lesson,note,created_at) VALUES(?,?,?,?)",
                       (sid,idea["title"],"تم شرح فكرة من كتاب "+row["filename"][:100],datetime.now().isoformat(timespec="seconds")))
         return jsonify(result)
-    except Exception as e: return jsonify(error=str(e)),502
+    except Exception as e: return jsonify(error=friendly_ai_error(e), user_message=friendly_ai_error(e)),502
 
 @app.post("/api/dictionary")
 def dictionary_lookup():
@@ -966,16 +1352,16 @@ def dictionary_lookup():
     word = str(d.get("word", "")).strip()[:100]
     language = str(d.get("language", "english")).strip().lower()
     if language not in ("arabic", "english"):
-        return jsonify(error="اختاري العربية أو الإنجليزية."), 400
+        return jsonify(error="اختار العربية أو الإنجليزية."), 400
     if not word:
-        return jsonify(error="اكتبي كلمة للبحث عنها."), 400
+        return jsonify(error="اكتب كلمة للبحث عنها."), 400
     if len(word) < 1:
         return jsonify(error="الكلمة غير صالحة."), 400
 
     mode = "العربية" if language == "arabic" else "الإنجليزية"
     prompt = f"""
 أنت قاموس تعليمي دقيق داخل تطبيق VOLTAGE EDU AI.
-ابحث عن الكلمة التالية واشرحها للطالبة بلغة عربية واضحة ومختصرة:
+ابحث عن الكلمة التالية واشرحها للمتعلم بلغة عربية واضحة ومختصرة:
 الكلمة: {word}
 لغة الكلمة: {mode}
 
@@ -1046,7 +1432,8 @@ def dictionary_lookup():
             error_type=type(e).__name__,
             duration_seconds=round(time.perf_counter() - started, 3)
         )
-        return jsonify(error=str(e)), 502
+        msg = friendly_ai_error(e, "dictionary")
+        return jsonify(error=msg, user_message=msg), 502
 
 
 @app.post("/api/client-event")
@@ -1195,12 +1582,130 @@ body.class-immersive .board-lines{font-size:clamp(18px,2.3vw,32px)}
 .board-feedback.success{background:#174b3a;border-color:#55d6a3;color:#e0ffef}
 .board-feedback.error{background:#57303a;border-color:#ff8796;color:#ffe8eb}
 @media(max-width:720px){.board-lines{gap:5px}.board-choice{font-size:12px;padding:6px 8px}.board-instruction{font-size:10px}}
+
+/* VOLTAGE EDU AI 4.0 — polished learning portal */
+:root{--v4-bg:#071426;--v4-panel:#10233b;--v4-line:#284766;--v4-cyan:#55d9f5;--v4-gold:#f3c879}
+body{background:radial-gradient(ellipse at 15% 0%,#14375c 0%,#071426 45%,#050d19 100%)!important;color:#edf6ff}
+.sidebar{background:linear-gradient(180deg,#0d2038,#081425)!important;border-left:1px solid #294966!important}
+.brand .logo{background:linear-gradient(145deg,#58ddf4,#3a73ff)!important;color:#06172a!important;box-shadow:0 8px 28px #36c8ff44}
+.nav button{border:1px solid transparent!important;border-radius:13px!important;margin:4px 8px!important;transition:.2s}
+.nav button.active,.nav button:hover{background:linear-gradient(100deg,#1b4568,#17304c)!important;border-color:#4fcde555!important}
+.main{max-width:1500px}
+.card,.stat,.hero{background:linear-gradient(145deg,#122b45ee,#0a1b2eee)!important;border:1px solid #34547288!important;border-radius:20px!important;box-shadow:0 16px 42px #0003}
+.btn{border-radius:12px!important;background:linear-gradient(110deg,#267bb5,#2865ba)!important;box-shadow:0 8px 18px #1265a433}
+.btn.secondary{background:#182e46!important;border:1px solid #45627e!important}
+.field input,.field select,.field textarea{background:#091a2c!important;border:1px solid #35516d!important;border-radius:12px!important;color:#f1f8ff!important;min-height:46px}
+.v4-welcome{position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:220px;padding:22px 26px;margin-bottom:18px;border-radius:24px;overflow:hidden;background:linear-gradient(110deg,#0d2846f2,#123b63dd 55%,#142d4b);border:1px solid #4ac9ef55;box-shadow:0 20px 55px #0004}
+.v4-welcome:after{content:"";position:absolute;width:300px;height:300px;border-radius:50%;background:#42d9ff18;left:-80px;top:-140px;filter:blur(4px)}
+.v4-welcome-copy{position:relative;z-index:2;max-width:58%}.v4-welcome h2{font-size:clamp(24px,4vw,38px);margin:10px 0;color:#fff}.v4-welcome p{color:#b7d2e7;line-height:1.9}
+.v4-welcome img{position:absolute;right:0;top:0;width:46%;height:100%;object-fit:cover;object-position:55% 35%;mask-image:linear-gradient(90deg,transparent 0%,#000 24%);opacity:.95}
+.v4-kicker{font-size:10px;letter-spacing:2px;color:#6de5f8;font-weight:900}.v4-live-chip{display:inline-flex;gap:8px;align-items:center;border:1px solid #54d9ed66;border-radius:30px;padding:7px 12px;font-size:10px;color:#9ceeff}
+.v4-live-chip i,.v4-live-label i{width:8px;height:8px;border-radius:50%;background:#ff526e;box-shadow:0 0 12px #ff526e;display:inline-block}
+.v4-stepper{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.v4-stepper span{padding:8px 13px;border:1px solid #2e4d69;border-radius:30px;color:#90a9c0;font-size:11px}.v4-stepper span.active{color:#c9f6ff;background:#14446a;border-color:#52d8f2}
+.v4-picker{padding:22px!important}.v4-picker-head,.v4-stage-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.v4-picker-head h3,.v4-stage-head h3{margin:5px 0}.v4-count{border-radius:20px;background:#1a4565;padding:8px 13px;color:#9ceeff;font-size:11px}
+.v4-grade-group{margin:18px 0}.v4-grade-group h4{color:#a9c8df;margin:0 0 10px}.v4-grade-cards,.v4-subject-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.v4-grade-card,.v4-subject-card{min-height:88px;text-align:right;border:1px solid #31516f;background:linear-gradient(145deg,#173553,#0d2036);border-radius:15px;padding:13px;color:#edf8ff;display:flex;flex-direction:column;gap:7px;cursor:pointer;transition:.2s}
+.v4-grade-card:hover,.v4-subject-card:hover{transform:translateY(-3px);border-color:#59d9f2;box-shadow:0 12px 25px #0003}
+.v4-grade-card span,.v4-subject-card span{font-size:9px;color:#65d8ef;letter-spacing:1px}.v4-grade-card b,.v4-subject-card b{font-size:14px}.v4-grade-card small,.v4-subject-card small{font-size:10px;color:#94b2ca}
+.v4-substage{margin-top:20px;padding-top:18px;border-top:1px solid #29435e}.v4-notice{background:#102d46;border:1px solid #386487;border-radius:13px;padding:12px;color:#b8d8ec;font-size:12px;line-height:1.8;margin:12px 0}
+.v4-start{width:100%;min-height:52px;font-size:15px!important}.v4-shortcuts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:15px}.v4-shortcuts button{background:#10263e;border:1px solid #34516d;border-radius:15px;color:#f1f7ff;text-align:right;padding:15px;font-weight:800}.v4-shortcuts small{display:block;color:#9bb5ca;font-weight:400;margin-top:6px}
+.v4-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.v4-help{background:#0a1a2c;border:1px solid #2d4965;border-radius:14px;padding:14px;margin-top:16px;font-size:12px;line-height:2}.v4-help a{color:#70e5ff}.v4-update-card{max-width:650px;margin:25px auto;text-align:center;padding:32px}.v4-update-icon{font-size:52px;color:#62e2f7}.v4-update-progress{height:9px;border-radius:20px;background:#263f58;overflow:hidden;margin:24px 0}.v4-update-progress i{display:block;width:0;height:100%;background:linear-gradient(90deg,#3a8fff,#62e8f4);transition:width .5s}
+.v4-live-label{position:absolute;z-index:20;top:14px;right:16px;background:#071726eF;border:1px solid #4ed8f0;border-radius:30px;padding:7px 12px;color:#fff;font-size:11px;font-weight:900;display:flex;align-items:center;gap:8px}
+.v4-live-label span{color:#9ec8df;font-variant-numeric:tabular-nums}
+.v4-video-bar{padding:10px 4px 2px}.v4-video-meta{display:flex;justify-content:space-between;color:#9cb5ca;font-size:10px;letter-spacing:1px}.v4-video-track{height:5px;border-radius:20px;background:#263f58;margin-top:8px;overflow:hidden}.v4-video-track i{display:block;height:100%;width:0;background:linear-gradient(90deg,#38a7ff,#60e4ef);transition:width .4s}
+.v4-lesson-side{display:none!important}.classroom{grid-template-columns:1fr!important}.teaching-scene{display:none!important}.board-controls,.v4-video-bar{display:none!important}body.class-immersive .teaching-scene{display:block!important}body.class-immersive .board-controls{display:flex!important}body.class-immersive .v4-video-bar{display:block!important}
+.boardbox{background:#fff!important;border:5px solid #b6c8d7!important;border-radius:12px!important;box-shadow:0 15px 35px #0004!important}
+.board-title{color:#334155!important}.board-lines{color:#111827!important;text-shadow:none!important;font-weight:600}.chalk-line{color:#111827!important}.board-choice{background:#f2f6fa!important;color:#111827!important;border:1px solid #b8c7d5!important;border-right:4px solid #3578b8!important}.board-hint{background:#eaf3fb!important;color:#173b5a!important;border-color:#7c9ebc!important}.board-instruction{color:#334155!important}.board-feedback{background:#edf3f8!important;color:#1e293b!important}
+body.class-immersive .boardbox{inset:4% 2% 15% 19%!important}
+@media(max-width:760px){.v4-welcome{min-height:190px;padding:18px}.v4-welcome-copy{max-width:72%}.v4-welcome img{width:55%;opacity:.55}.v4-grade-cards,.v4-subject-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.v4-settings-grid,.v4-shortcuts{grid-template-columns:1fr}.v4-grade-card{min-height:80px}.v4-live-label{top:8px;right:8px}.v4-video-bar{padding:8px}}
+
+
+/* VOLTAGE EDU AI 4.2 — colorful zigzag learning journey */
+
+/* VOLTAGE EDU AI 4.3 — animated neon curriculum + whiteboard */
+:root{--vf-glow:#57d9ff;--vf-glow2:#b58bff;--vf-warm:#ffd36e}
+body{background:radial-gradient(ellipse at 10% 0%,var(--vf-glow) 0,transparent 27%),radial-gradient(ellipse at 94% 30%,var(--vf-glow2) 0,transparent 28%),linear-gradient(145deg,#071323,#101b36 57%,#24183e)!important;background-attachment:fixed!important}
+.v4-welcome{min-height:246px!important;background:linear-gradient(100deg,#071a33dd,#10264ccc 52%,#17244acc)!important;border-color:color-mix(in srgb,var(--vf-glow) 55%,transparent)!important}
+.v4-welcome img{width:57%!important;object-position:62% 43%!important;mask-image:linear-gradient(90deg,transparent 0%,#000 22%)!important;filter:saturate(1.1) contrast(1.03)!important}
+.v4-welcome h2{text-shadow:0 0 22px color-mix(in srgb,var(--vf-glow) 45%,transparent)}
+.vf-year-chip{display:inline-flex;align-items:center;gap:8px;margin:0 0 12px;padding:8px 13px;border:1px solid color-mix(in srgb,var(--vf-glow) 55%,transparent);border-radius:30px;background:#081a31c9;color:#d7f7ff;font-size:11px;box-shadow:0 0 22px color-mix(in srgb,var(--vf-glow) 17%,transparent)}
+.vflow{border-color:color-mix(in srgb,var(--vf-glow) 35%,#45618a)!important;box-shadow:0 20px 60px #02081788,0 0 30px color-mix(in srgb,var(--vf-glow2) 10%,transparent)!important}
+.vf-zigzag{padding:12px 2px 28px!important;gap:18px 20px!important}
+.vf-zigzag:before{inset:4px 8% 8px 8%!important;opacity:.42!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 500 165' preserveAspectRatio='none'%3E%3Cpath d='M42 28 L250 137 L458 28' fill='none' stroke='%237bdff4' stroke-width='3' stroke-linecap='round' stroke-dasharray='3 10'/%3E%3C/svg%3E")!important;background-size:100% 165px!important;background-repeat:repeat-y!important;mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)!important}
+.vf-node:nth-child(4n+1){--node-a:var(--vf-node-a1);--node-b:var(--vf-node-b1)}.vf-node:nth-child(4n+2){--node-a:var(--vf-node-a2);--node-b:var(--vf-node-b2)}.vf-node:nth-child(4n+3){--node-a:var(--vf-node-a3);--node-b:var(--vf-node-b3)}.vf-node:nth-child(4n){--node-a:var(--vf-node-a4);--node-b:var(--vf-node-b4)}
+.vf-node{min-height:166px!important;border-radius:25px!important;border-color:#ffffff55!important;box-shadow:0 16px 35px #02081777,0 0 22px color-mix(in srgb,var(--vf-glow) 12%,transparent)!important}
+.vf-node img{width:94px!important;height:86px!important;object-fit:contain!important;filter:drop-shadow(0 7px 11px #06122566)!important}
+.vf-node b{font-size:13px!important}
+.vf-node small{font-size:10px!important}
+.vf-node:focus-visible,.vf-mode:focus-visible{outline:3px solid var(--vf-glow);outline-offset:3px}
+.vf-locked{opacity:.54!important;filter:grayscale(.6)!important;cursor:not-allowed!important;position:relative}
+.vf-locked:after{content:'قريبًا';position:absolute;top:10px;left:10px;padding:4px 8px;border-radius:20px;background:#10192dcc;color:#fff;font-size:10px}
+.vf-unit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.vf-lesson-card{display:grid;grid-template-columns:88px minmax(0,1fr);gap:12px;align-items:center;padding:12px;border:1px solid #53749a88;border-radius:20px;background:linear-gradient(145deg,#152d4be8,#101b36eb);box-shadow:0 12px 28px #0003;animation:vfIn .35s both}
+.vf-lesson-card img{width:88px;height:78px;object-fit:cover;border-radius:15px}
+.vf-lesson-card b{display:block;font-size:13px;line-height:1.6}
+.vf-lesson-card small{display:block;color:#b8cce2;font-size:10px;margin:4px 0 8px}
+.vf-lesson-actions{display:flex;flex-wrap:wrap;gap:6px}
+.vf-lesson-actions button{border:1px solid #6284a7;background:#152e4c;color:#f5fbff;border-radius:10px;padding:7px 9px;font-size:10px;font-weight:800}
+.vf-lesson-actions button:first-child{background:linear-gradient(105deg,#167aa7,#5c53b4);border-color:#79d8ec}
+.vf-review-card{grid-column:1/-1;padding:15px;border:1px dashed #8c9be8;border-radius:18px;background:linear-gradient(105deg,#1a3150,#392b5c);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.vf-review-card b{font-size:12px}.vf-review-card small{display:block;color:#c3d4e9;margin-top:4px;font-size:10px}
+.vf-review-card button{border:1px solid #9b9fff;background:#50478d;color:#fff;padding:9px 12px;border-radius:10px;font-size:11px}
+.boardbox{background:#fbfcff!important;border:8px solid #9daab7!important;border-radius:13px!important;box-shadow:inset 0 0 0 2px #d4dce4,0 9px 24px #0003!important}
+.board-title{color:#526273!important;text-shadow:none!important}
+.board-lines{color:#121b2a!important;text-shadow:none!important;font-weight:650!important}
+.chalk-line{color:#121b2a!important;text-shadow:none!important}
+.board-choice{color:#121b2a!important;background:#eaf1f7!important;border-color:#73859a!important}
+.exam-clock{position:sticky;top:8px;z-index:4;margin:10px 0;padding:10px 13px;border:1px solid #f16a72;border-radius:13px;background:#401e2beF;color:#fff;font-weight:900;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.exam-clock strong{font-variant-numeric:tabular-nums;color:#ffb8b8;font-size:18px}
+.exam-clock .exam-progress{height:5px;border-radius:10px;background:#70404d;overflow:hidden;margin-top:7px}.exam-clock .exam-progress i{display:block;width:0;height:100%;background:#ff626e}
+.vf-gate-art img{width:100%;max-height:180px;object-fit:cover;border-radius:18px}
+.vf-splash{position:fixed;inset:0;z-index:30000;display:flex;align-items:center;justify-content:flex-start;padding:clamp(22px,6vw,70px);overflow:hidden;background:radial-gradient(circle at 12% 20%,var(--vf-glow),transparent 34%),radial-gradient(circle at 85% 80%,var(--vf-glow2),transparent 36%),#071326;transition:opacity .65s ease,visibility .65s ease}.vf-splash.hide{opacity:0;visibility:hidden;pointer-events:none}.vf-splash:after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#061326ee 0%,#08172bb8 43%,#07132620 100%);pointer-events:none}.vf-splash img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;opacity:.86}.vf-splash-copy{position:relative;z-index:2;width:min(590px,72%);color:#fff}.vf-splash-logo{display:inline-flex;align-items:center;gap:10px;font-weight:950;letter-spacing:2px;font-size:13px;color:#d7f9ff}.vf-splash-logo i{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:linear-gradient(140deg,var(--vf-glow),var(--vf-glow2));font-style:normal;color:#08192e;font-size:23px;box-shadow:0 0 28px color-mix(in srgb,var(--vf-glow) 48%,transparent)}.vf-splash-copy h1{font-size:clamp(28px,5vw,55px);line-height:1.28;margin:23px 0 10px;text-shadow:0 6px 35px #0009}.vf-splash-copy p{color:#d2e6f6;font-size:clamp(13px,2vw,17px);line-height:1.9}.vf-splash-line{width:min(280px,80%);height:5px;border-radius:20px;background:#ffffff36;overflow:hidden;margin-top:28px}.vf-splash-line i{display:block;width:38%;height:100%;border-radius:20px;background:linear-gradient(90deg,var(--vf-glow),var(--vf-glow2));animation:vfSplashMove 1.25s ease-in-out infinite alternate}@keyframes vfSplashMove{from{transform:translateX(-10%)}to{transform:translateX(160%)}}
+@media(max-width:650px){.vf-splash{align-items:flex-start;padding-top:15vh}.vf-splash img{object-position:58% center;opacity:.72}.vf-splash-copy{width:100%}.vf-splash:after{background:linear-gradient(90deg,#061326e8,#08172b99 74%,#07132644)}}
+@media(max-width:650px){.v4-welcome{min-height:220px!important}.v4-welcome img{width:70%!important;opacity:.65!important}.vf-zigzag{gap:13px 10px!important}.vf-node{min-height:148px!important}.vf-node img{width:76px!important;height:72px!important}.vf-unit-grid{grid-template-columns:1fr}.vf-lesson-card{grid-template-columns:74px minmax(0,1fr);padding:9px}.vf-lesson-card img{width:74px;height:70px}.vf-lesson-actions button{flex:1}}
+@media(prefers-reduced-motion:reduce){.vf-node,.vf-lesson-card{animation:none!important;transition:none!important}}
+:root{--v-coral:#ff806f;--v-yellow:#ffd166;--v-mint:#59d6b3;--v-violet:#a78bfa;--v-sky:#5cc8ff}
+body{background:radial-gradient(ellipse at 8% 8%,#243d76 0,transparent 35%),radial-gradient(ellipse at 92% 32%,#4a245e 0,transparent 31%),linear-gradient(145deg,#071324,#101b39 58%,#24173e)!important;background-attachment:fixed!important}
+.app{display:block!important}.sidebar{display:none!important}.main{max-width:1180px;padding:16px 14px 112px!important}.topbar{background:#0b1830cc;border:1px solid #38547a;border-radius:20px;padding:12px 15px;backdrop-filter:blur(18px)}
+.menu-toggle{display:inline-flex!important}.v4-welcome{position:relative;min-height:220px;overflow:hidden;border:1px solid #5572a5;border-radius:28px;background:linear-gradient(115deg,#164b73,#342d72 55%,#712e68);box-shadow:0 24px 70px #03081788}.v4-welcome:before,.v4-welcome:after{content:"";position:absolute;border-radius:50%;filter:blur(1px);pointer-events:none}.v4-welcome:before{width:230px;height:230px;left:-40px;top:-90px;background:radial-gradient(circle,#6be5ff66,transparent 68%)}.v4-welcome:after{width:170px;height:170px;right:18%;bottom:-110px;background:radial-gradient(circle,#ffd16655,transparent 68%)}
+.vflow{position:relative;margin:18px 0 22px;padding:20px 14px 26px;border-radius:28px;border:1px solid #45618a;background:linear-gradient(145deg,#0b1b34eF,#161d3bed);overflow:hidden;box-shadow:0 22px 60px #02081777}.vflow:before{content:"";position:absolute;inset:0;opacity:.22;pointer-events:none;background-image:radial-gradient(circle at 18% 20%,#66d9ff 0 2px,transparent 3px),radial-gradient(circle at 82% 48%,#d7a6ff 0 3px,transparent 4px),radial-gradient(circle at 35% 84%,#ffd166 0 2px,transparent 3px);background-size:100px 110px,145px 135px,170px 160px}.vflow>*{position:relative}.vf-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:17px}.vf-head h2{font-size:clamp(19px,4vw,28px);margin:0}.vf-kicker{color:#80e7f5;font-size:10px;letter-spacing:1.7px;font-weight:900}.vf-back{border:1px solid #55749c;background:#172c4a;color:#e9f5ff;border-radius:13px;padding:9px 13px}.vf-path{display:flex;justify-content:center;gap:5px;flex-wrap:wrap;margin:0 0 16px}.vf-path span{font-size:9px;padding:6px 9px;border:1px solid #3b5478;border-radius:30px;color:#a9bfd9;background:#0b1930}.vf-path span.on{background:#285a83;color:#fff;border-color:#79d8f0}.vf-zigzag{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:16px 18px;padding:12px 2px}.vf-zigzag:before{content:"";position:absolute;inset:10px 12% 10px 12%;pointer-events:none;opacity:.42;background:linear-gradient(145deg,transparent 48.8%,#8edcf4 49.5%,#8edcf4 50.5%,transparent 51.2%);background-size:100% 165px}.vf-node{position:relative;min-height:155px;border:1px solid #ffffff3b;border-radius:23px;padding:12px 10px;color:#fff;text-align:center;background:linear-gradient(145deg,var(--node-a,#247cb4),var(--node-b,#5546a7));box-shadow:0 15px 28px #02081766;overflow:hidden;isolation:isolate;transition:transform .25s,filter .25s;animation:vfIn .45s both}.vf-node:nth-child(4n+1){transform:translateY(5px)}.vf-node:nth-child(4n+2){transform:translateY(38px)}.vf-node:nth-child(4n+3){transform:translateY(4px)}.vf-node:nth-child(4n){transform:translateY(35px)}.vf-node:before{content:"";position:absolute;z-index:-1;width:140px;height:140px;border-radius:50%;right:-45px;top:-62px;background:#ffffff20}.vf-node:after{content:"";position:absolute;z-index:-1;width:110px;height:110px;border-radius:50%;left:-42px;bottom:-60px;background:#08172b35}.vf-node:active{transform:scale(.96)}.vf-node img{display:block;width:78px;height:78px;object-fit:contain;margin:0 auto 7px;filter:drop-shadow(0 7px 8px #06122566)}.vf-node .vf-art-emoji{position:absolute;top:42px;left:calc(50% - 16px);font-size:30px;filter:drop-shadow(0 3px 4px #13213d);pointer-events:none}.vf-node b{display:block;font-size:14px;line-height:1.5}.vf-node small{display:block;margin-top:4px;color:#f0f6ffcb;font-size:10px}.vf-node:nth-child(4n+1){--node-a:#176d9e;--node-b:#4b4ca8}.vf-node:nth-child(4n+2){--node-a:#a14b7b;--node-b:#5b459f}.vf-node:nth-child(4n+3){--node-a:#237e78;--node-b:#2863a2}.vf-node:nth-child(4n){--node-a:#a75c39;--node-b:#67479b}.vf-empty{padding:20px;border:1px dashed #587397;border-radius:18px;color:#c6d6e9;line-height:1.9;text-align:center;background:#0c1a2caa}.vf-mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.vf-mode{min-height:150px;border:1px solid #55749a;border-radius:22px;padding:15px;color:#fff;text-align:right;background:linear-gradient(145deg,#173e68,#392f70);box-shadow:0 12px 30px #03091877}.vf-mode .emoji{font-size:38px;display:block;margin-bottom:8px}.vf-mode b{font-size:15px}.vf-mode small{display:block;color:#c4d8ef;margin-top:5px;line-height:1.6}.vf-bookline{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.vf-bookline select{flex:1;min-width:160px}.vf-lesson{min-height:178px}.vf-lesson img{width:100px;height:90px}.vf-start{width:100%;margin-top:12px;padding:15px;font-size:15px}.vf-art{width:100%;height:100%;display:block}
+.vf-bottom{position:fixed;z-index:10000;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;right:76px;display:flex;justify-content:space-around;gap:5px;padding:8px;border:1px solid #58739a;background:#09172deF;backdrop-filter:blur(20px);border-radius:22px;box-shadow:0 12px 40px #0009}.vf-bottom button{flex:1;border:0;border-radius:14px;background:transparent;color:#b7cbe4;padding:8px 3px;font-size:10px}.vf-bottom button.active{background:#244c78;color:white}.vf-bottom button span{display:block;font-size:19px;margin-bottom:2px}.vf-settings-fab{position:fixed;z-index:10001;bottom:calc(14px + env(safe-area-inset-bottom));right:13px;width:54px;height:54px;border-radius:19px;border:1px solid #8acbf5;background:linear-gradient(145deg,#277fc2,#6e4eb7);color:white;font-size:23px;box-shadow:0 10px 28px #0009}
+.vf-gate{position:fixed;inset:0;z-index:20000;display:none;align-items:center;justify-content:center;padding:18px;background:radial-gradient(circle at 20% 15%,#284d82,#071326 55%,#20153d);overflow:auto}.vf-gate.show{display:flex}.vf-gate-card{width:min(560px,100%);max-height:92dvh;overflow:auto;border:1px solid #7195bd;border-radius:28px;padding:22px;background:linear-gradient(145deg,#10294a,#171d3d);box-shadow:0 25px 100px #000b}.vf-gate-art{font-size:54px;text-align:center;margin:4px}.vf-gate-card h2{text-align:center;font-size:24px;margin:8px 0}.vf-gate-card p{color:#c3d5eb;text-align:center;line-height:1.8;font-size:13px}.vf-gate-actions{display:flex;gap:9px;margin-top:15px}.vf-gate-actions button{flex:1}.vf-tutorial-dots{display:flex;justify-content:center;gap:7px;margin:16px}.vf-tutorial-dots i{width:8px;height:8px;border-radius:50%;background:#526b8b}.vf-tutorial-dots i.on{width:25px;border-radius:20px;background:#6be4ef}.vf-field-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.vf-field-grid .field{margin:5px 0}.vf-update-skip{margin-top:12px;width:100%}.vf-live-controls{display:none;position:absolute;inset:auto 0 0;padding:14px 12px 12px;background:linear-gradient(transparent,#05080ddd);z-index:20}.vf-live-controls.show{display:block}.vf-live-red{height:4px;border-radius:20px;background:#ffffff55;overflow:hidden}.vf-live-red i{display:block;height:100%;width:0;background:#f22;box-shadow:0 0 10px #f00}.vf-live-meta{display:flex;justify-content:space-between;color:#fff;font-size:10px;margin-bottom:7px}.teaching-scene{position:relative;cursor:pointer}.v4-video-bar{display:none!important}body.class-immersive .board-controls{display:none!important}body.class-immersive .lesson-copy{display:none!important}body.class-immersive .stage{padding:0!important;border:0!important;background:#000!important}body.class-immersive .teaching-scene{min-height:100dvh!important;height:100dvh!important;border-radius:0!important}body.class-immersive .boardbox{min-height:100dvh!important}
+.vf-toast{position:fixed;z-index:21000;bottom:95px;left:18px;right:18px;margin:auto;max-width:480px;padding:13px 16px;border:1px solid #668bb0;border-radius:16px;background:#142c49;color:#fff;box-shadow:0 12px 40px #0009;display:none}.vf-toast.show{display:block;animation:vfIn .25s both}
+@keyframes vfIn{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}@keyframes vfGlow{50%{filter:brightness(1.22)}}
+@media(min-width:900px){.vf-zigzag{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}.vf-node:nth-child(3n+2){transform:translateY(36px)}.vf-node:nth-child(3n){transform:translateY(4px)}}
+@media(max-width:600px){.vf-node{min-height:142px;padding:9px 6px}.vf-node img{width:68px;height:68px}.vf-node b{font-size:12px}.vf-zigzag{gap:12px 10px}.vf-mode-grid{grid-template-columns:1fr 1fr}.vf-mode{min-height:138px;padding:12px}.vf-field-grid{grid-template-columns:1fr}.vf-bottom{left:9px;right:72px}.vf-settings-fab{right:9px}}
+
 </style><script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script></head>
-<body><div class="app"><aside class="sidebar" id="sidebar"><div class="brand"><div class="logo">V</div><div><b>VOLTAGE EDU AI</b><small>SMART LEARNING SYSTEM</small></div></div><div><div class="nav-label">القائمة الرئيسية</div><nav class="nav"><button class="active" data-page="home"><span class="ico">⌂</span>الرئيسية</button><button data-page="classroom"><span class="ico">▣</span>الفصل الذكي</button><button data-page="library"><span class="ico">▤</span>مكتبة الكتب</button><button data-page="dictionary"><span class="ico">📖</span>قاموس اللغة</button><button data-page="practice"><span class="ico">✎</span>تدريب فردي</button><button data-page="exams"><span class="ico">▦</span>الامتحانات</button><button data-page="progress"><span class="ico">◫</span>متابعة المستوى</button><button data-page="settings"><span class="ico">⚙</span>الإعدادات</button></nav></div><div class="side-bottom"><b>مستر VOLTAGE</b><p>شرح تفاعلي، سبورة ذكية، أسئلة متدرجة، ومتابعة مستواك خطوة بخطوة.</p><small id="sideStudent" class="success">أهلاً بالطالبة</small></div></aside>
-<main class="main"><div class="topbar"><div style="display:flex;align-items:center;gap:10px"><button class="btn ghost menu-toggle" onclick="toggleMenu()">☰</button><div><h1 id="pageTitle">لوحة التحكم</h1><p id="pageSub">مساحتك التعليمية الذكية — افهمي الفكرة ثم أتقنيها</p></div></div><div class="status" id="connection">● فحص الاتصال</div></div>
-<section class="page active" id="home"><div class="hero"><div><div class="eyebrow">YOUR AI PERSONAL TEACHER</div><h2>اتعلمي بعمق.. وراقبي تطورك.</h2><p>ابدئي حصة كاملة مع مدرس روبوت ثلاثي الأبعاد، يشرح على السبورة بالقلم، ويتوقف ليسألك ويتابع إجاباتك. ارفعي كتابك لتحويل أفكاره إلى دروس وأسئلة.</p></div><div class="hero-mark">VOLTAGE</div></div><div class="cards"><div class="stat"><span>متوسط نتائجك</span><b id="statAverage">0%</b></div><div class="stat"><span>الامتحانات المنتهية</span><b id="statExams">0</b></div><div class="stat"><span>الرسائل التعليمية</span><b id="statChats">0</b></div><div class="stat"><span>الكتب المرفوعة</span><b id="statBooks">0</b></div></div><div class="grid2"><div class="card"><h3>ابدئي التعلم الآن</h3><div class="field"><label>اختاري المادة</label><select id="homeSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>اسم الدرس أو الوحدة</label><input id="homeLesson" placeholder="مثال: اسم الدرس من كتاب المدرسة"></div><div class="field"><label>مصدر الشرح (اختياري)</label><select id="homePdf"><option value="">بدون كتاب مرفوع</option></select></div><button class="btn" style="width:100%" onclick="startLessonFromHome()">ابدأ الحصة التفاعلية ←</button><p class="muted">الحصة تتكون من مراحل متعددة، وكل مرحلة تنتهي بسؤال فهم قبل الانتقال للي بعدها.</p></div><div class="card"><h3>اختصارات سريعة</h3><div class="quick"><button onclick="go('library')"><b>📚 مكتبة الكتب</b><small>ارفعي PDF وحللي أفكاره</small></button><button onclick="go('practice')"><b>🧠 تدريب فردي</b><small>أسئلة بمستويات مختلفة</small></button><button onclick="go('exams')"><b>📝 امتحانات متتابعة</b><small>ابدئي المستوى الأول</small></button><button onclick="go('progress')"><b>📈 مستواي</b><small>الدرجات ونقاط القوة</small></button></div></div></div></section>
-<section class="page" id="classroom"><div class="classroom"><div class="stage"><div class="stage-head"><b id="classTitle">قاعة الشرح التفاعلية</b><small id="segmentCounter">لم تبدأ الحصة بعد</small></div><div class="teaching-scene" id="teachingScene"><div class="prep-overlay hide" id="prepOverlay"><div class="prep-card"><div class="prep-spinner"></div><b>المستر بيجهّز الحصة</b><strong id="prepCountdown">5</strong><span id="prepStatus">بنرتّب الشرح والأمثلة على السبورة...</span></div></div><div class="teacher" id="teacher"><div class="teacher-tag">مستر VOLTAGE • مدرسك الذكي</div></div><div class="boardbox"><div class="board-title"><span>VOLTAGE SMART BOARD</span><span id="boardTitle">السبورة جاهزة</span></div><div class="board-lines" id="boardLines">سيكتب المستر هنا خطوات الشرح والمعادلات بالتدريج...</div></div><div id="robot3d" aria-label="مدرس ثلاثي الأبعاد يكتب على السبورة"></div></div><div class="board-controls"><button class="btn" onclick="enterImmersiveClass()">⛶ تكبير الفصل</button><button class="btn secondary" id="exitImmersiveBtn" onclick="exitImmersiveClass()">✕ خروج</button><button class="btn secondary" onclick="pauseBoard()">إيقاف / استكمال السبورة</button><button class="btn secondary" onclick="replayBoard()">إعادة الكتابة</button><button class="btn secondary" onclick="toggleSpeech()" id="speechToggle">🔊 الصوت يعمل</button><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="lesson-copy"><h3 id="segmentTitle">ابدئي حصة جديدة من الرئيسية</h3><div class="prose hide" id="lessonExplanation">بعد بدء الحصة سيظهر الشرح التفصيلي هنا.</div><div class="notice hide" id="exampleBox"></div><div class="row" style="margin-top:12px"><button class="btn secondary hide" id="expandLessonBtn" onclick="expandLesson()">مزيد من الشرح والتدريبات</button><button class="btn secondary" onclick="go('home')">إنهاء والعودة للرئيسية</button></div></div></div><aside class="card"><h3>خطة الحصة</h3><div class="muted" id="coverageNote">ابدئي الحصة لعرض خريطة الأهداف والمراحل.</div><div id="objectives" class="tablelist" style="margin-top:10px"></div><hr style="border-color:#263d5b;margin:15px 0"><h3>إعداد حصة جديدة</h3><div class="field"><label>المادة</label><select id="classSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس</label><input id="classLesson" placeholder="اسم الدرس بالتحديد"></div><div class="field"><label>الكتاب المرتبط</label><select id="classPdf"><option value="">بدون كتاب</option></select></div><button class="btn" style="width:100%" id="startLessonBtn" onclick="startLesson()">ابدأ الشرح الآن</button><p class="muted">ملاحظة: لو عايزة مطابقة دقيقة للمنهج، ارفعي كتاب الوزارة أو حددي الجزء المطلوب.</p></aside></div></section>
-<section class="page" id="library"><div class="grid2"><div class="card"><h3>مكتبة الكتب والمصادر</h3><p class="muted">ارفعي كتاب PDF نصّي. هنستخرج النص المتاح، ونحلل الأفكار المستقلة ونرتبها. الملفات المصورة التي لا تحتوي طبقة نص تحتاج OCR غير متوفر في هذه النسخة.</p><div class="field"><label>اختيار ملف PDF</label><input type="file" id="pdfFile" accept="application/pdf"></div><button class="btn" id="uploadBtn" onclick="uploadPdf()">رفع الكتاب إلى المكتبة</button><div class="notice" id="uploadStatus">لم يتم رفع ملف بعد.</div><h3 style="margin-top:20px">كتبك المحفوظة</h3><div id="bookList" class="tablelist">لا توجد كتب.</div></div><div class="card"><h3>تحليل أفكار الكتاب</h3><p class="muted">بعد اختيار كتاب، اضغطي تحليل الأفكار. لكل فكرة تقدري تفتحي درس مستقل فيه شرح وسؤالان محلولان ثم سؤال تحليه بنفسك.</p><div class="field"><label>الكتاب المراد تحليله</label><select id="analyzePdf"><option value="">اختاري كتاباً</option></select></div><button class="btn" id="analyzeBtn" onclick="analyzeBook()">حلّل أفكار الكتاب</button><div id="analysisNote" class="notice">ستظهر هنا ملاحظات حدود التحليل.</div><div id="ideaList"></div></div></div><div class="card hide" id="ideaLesson" style="margin-top:14px"><div class="stage-head"><h3 id="ideaTitle">شرح الفكرة</h3><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="teaching-scene"><div class="teacher" id="ideaTeacher"><div class="fallback-robot"><div class="robot-css"><div class="r-head"><div class="r-face"><i></i><i></i></div></div><div class="r-body"></div><div class="r-arm"><div class="r-pen"></div></div></div></div><div class="teacher-tag">مستر VOLTAGE</div></div><div class="boardbox"><div class="board-title"><span>SMART BOARD</span><span>شرح فكرة الكتاب</span></div><div class="board-lines" id="ideaBoard"></div></div></div><div class="prose" id="ideaExplanation" style="margin-top:10px"></div><div id="ideaQuestions"></div><div class="checkpoint"><h4>سؤال تحليه بنفسك</h4><div id="ideaPractice"></div><button class="btn" onclick="checkIdeaPractice()">صحّح إجابتي</button><div id="ideaPracticeFeedback" class="feedback"></div></div></div></section>
+<body><div class="app"><aside class="sidebar" id="sidebar"><div class="brand"><div class="logo">V</div><div><b>VOLTAGE EDU AI</b><small>SMART LEARNING SYSTEM</small></div></div><div><div class="nav-label">القائمة الرئيسية</div><nav class="nav"><button class="active" data-page="home"><span class="ico">⌂</span>الرئيسية</button><button data-page="classroom"><span class="ico">▣</span>الفصل الذكي</button><button data-page="library"><span class="ico">▤</span>مكتبة الكتب</button><button data-page="dictionary"><span class="ico">📖</span>قاموس اللغة</button><button data-page="practice"><span class="ico">✎</span>تدريب فردي</button><button data-page="exams"><span class="ico">▦</span>الامتحانات</button><button data-page="progress"><span class="ico">◫</span>متابعة المستوى</button><button data-page="settings"><span class="ico">⚙</span>الإعدادات</button></nav></div><div class="side-bottom"><b>مستر VOLTAGE</b><p>شرح تفاعلي، سبورة ذكية، أسئلة متدرجة، ومتابعة مستواك خطوة بخطوة.</p><small id="sideStudent" class="success">أهلاً بالطالب / الطالبة</small></div></aside>
+<main class="main"><div class="topbar"><div style="display:flex;align-items:center;gap:10px"><button class="btn ghost menu-toggle" onclick="toggleMenu()">☰</button><div><h1 id="pageTitle">المرحلة الدراسية 2026–2027</h1><p id="pageSub">رحلة تعليمية مليانة اكتشاف وإنجاز</p></div></div><div class="status" id="connection">● فحص الاتصال</div></div>
+<section class="page" id="home">
+<div class="v4-welcome">
+  <div class="v4-welcome-copy"><span class="v4-kicker">VOLTAGE EDU AI • SMART CLASSROOM</span>
+  <h2>كل خطوة بتقرّبك من هدفك ✨</h2>
+  <p>ابدأ من مرحلتك الدراسية، واختار درسك. هنا هنفهم الفكرة مع بعض، ونجرب، ونراجع من غير استعجال.</p>
+  <div class="v4-live-chip"><i></i> العام الدراسي 2026–2027</div></div>
+  <img src="/static/voltage-hero.webp" alt="فصل VOLTAGE EDU AI والمدرس الذكي">
+</div>
+<div class="vf-year-chip">✦ العام الدراسي 2026–2027 • التعليم العام</div><div class="vflow" id="voltageJourney"><div class="vf-head"><div><span class="vf-kicker">YOUR LEARNING JOURNEY</span><h2 id="vfTitle">اختار مرحلتك الدراسية</h2></div><button class="vf-back hide" id="vfBack" onclick="vfBack()">رجوع ←</button></div><div class="vf-path" id="vfPath"><span class="on">المرحلة</span><span>السنة</span><span>الترم</span><span>المادة</span><span>نوع التعلم</span><span>الوحدة</span><span>الدرس</span></div><div id="vfContent" class="vf-zigzag"></div><div class="vf-footer muted" id="vfNote">رحلتك التعليمية خطوة بخطوة — اختار البطاقة اللي تناسبك.</div></div><div class="v4-stepper" style="display:none"><span class="active">١ السنة الدراسية</span><span>٢ المادة</span><span>٣ الوحدة والدرس</span></div>
+<div class="card v4-picker" style="display:none">
+  <div class="v4-picker-head"><div><small>STEP 01</small><h3>اختار السنة الدراسية</h3><p>كل الصفوف من أولى ابتدائي لحد تالتة ثانوي موجودة هنا.</p></div><span class="v4-count">12 سنة</span></div>
+  <div class="v4-grade-grid" id="gradeGrid"></div>
+  <div id="subjectStage" class="v4-substage hide"><div class="v4-stage-head"><button class="btn secondary" onclick="showGradeStage()">← رجوع للسنوات</button><div><small>STEP 02</small><h3 id="chosenGradeTitle">اختار المادة</h3></div></div><div class="v4-subject-grid" id="subjectGrid"></div></div>
+  <div id="lessonStage" class="v4-substage hide"><div class="v4-stage-head"><button class="btn secondary" onclick="showSubjectStage()">← رجوع للمواد</button><div><small>STEP 03</small><h3 id="chosenSubjectTitle">اختار الوحدة والدرس</h3></div></div>
+    <div class="v4-notice" id="curriculumNotice">اختار كتاب المنهج عشان نعرض فهرس الدروس بدقة.</div>
+    <p><a href="https://ellibrary.moe.gov.eg/books/" target="_blank" rel="noopener">افتح المكتبة الإلكترونية الرسمية لكتب الوزارة ↗</a></p>
+    <div class="field"><label>كتاب المنهج (اختياري)</label><select id="homePdf"><option value="">بدون كتاب مرفوع</option></select></div>
+    <div class="field"><label>الدروس المستخرجة من الكتاب</label><select id="lessonOutline"><option value="">ارفع كتاب المنهج لعرض فهرس الدروس</option></select></div>
+    <div class="field"><label>اسم الوحدة أو الدرس</label><input id="homeLesson" placeholder="اختار من الفهرس أو اكتب عنوان الموضوع"></div>
+    <button class="btn v4-start" onclick="startLessonFromHome()">ابدأ الحصة التفاعلية ←</button>
+  </div>
+</div>
+<div class="cards"><div class="stat"><span>متوسط النتائج</span><b id="statAverage">0%</b></div><div class="stat"><span>الامتحانات المنتهية</span><b id="statExams">0</b></div><div class="stat"><span>الرسائل التعليمية</span><b id="statChats">0</b></div><div class="stat"><span>الكتب المرفوعة</span><b id="statBooks">0</b></div></div>
+<div class="v4-shortcuts"><button onclick="go('library')">📚 مكتبة المناهج <small>ارفع كتابك واستخرج فهرس الدروس</small></button><button onclick="go('practice')">🧠 التدريب <small>تدريب مناسب لسنتك</small></button><button onclick="go('progress')">📈 مستواي <small>تابع تقدمك الدراسي</small></button></div>
+</section>
+<section class="page" id="classroom"><div class="classroom"><div class="stage"><div class="stage-head"><b id="classTitle">قاعة الشرح التفاعلية</b><small id="segmentCounter">لم تبدأ الحصة بعد</small></div><div class="teaching-scene" id="teachingScene"><div class="v4-live-label"><i></i> LIVE <span id="liveLessonClock">00:00</span></div><div class="prep-overlay hide" id="prepOverlay"><div class="prep-card"><div class="prep-spinner"></div><b>المستر بيجهّز الحصة</b><strong id="prepCountdown">5</strong><span id="prepStatus">بنرتّب الشرح والأمثلة على السبورة...</span></div></div><div class="teacher" id="teacher"><div class="teacher-tag">مستر VOLTAGE • مدرسك الذكي</div></div><div class="boardbox"><div class="board-title"><span>VOLTAGE SMART BOARD</span><span id="boardTitle">السبورة جاهزة</span></div><div class="board-lines" id="boardLines">سيكتب المستر هنا خطوات الشرح والمعادلات بالتدريج...</div></div><div id="robot3d" aria-label="مدرس ثلاثي الأبعاد يكتب على السبورة"></div></div><div class="v4-video-bar"><div class="v4-video-meta"><span>VOLTAGE CLASSROOM</span><span id="videoProgressLabel">00:00 / LIVE</span></div><div class="v4-video-track"><i id="videoProgressFill"></i></div></div><div class="board-controls"><button class="btn" onclick="enterImmersiveClass()">⛶ تكبير الفصل</button><button class="btn secondary" id="exitImmersiveBtn" onclick="exitImmersiveClass()">✕ خروج</button><button class="btn secondary" onclick="pauseBoard()">إيقاف / استكمال السبورة</button><button class="btn secondary" onclick="replayBoard()">إعادة الكتابة</button><button class="btn secondary" onclick="toggleSpeech()" id="speechToggle">🔊 الصوت يعمل</button><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="lesson-copy"><h3 id="segmentTitle">ابدأ حصة جديدة من الرئيسية</h3><div class="prose hide" id="lessonExplanation">بعد بدء الحصة هيظهر الشرح التفصيلي هنا.</div><div class="notice hide" id="exampleBox"></div><div class="row" style="margin-top:12px"><button class="btn secondary hide" id="expandLessonBtn" onclick="expandLesson()">مزيد من الشرح والتدريبات</button><button class="btn secondary" onclick="go('home')">إنهاء والعودة للرئيسية</button></div></div></div><aside class="card v4-lesson-side"><h3>خطة الحصة</h3><div class="muted" id="coverageNote">ابدأ الحصة لعرض خريطة الأهداف والمراحل.</div><div id="objectives" class="tablelist" style="margin-top:10px"></div><hr style="border-color:#263d5b;margin:15px 0"><h3>إعداد حصة جديدة</h3><div class="field"><label>المادة</label><select id="classSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس</label><input id="classLesson" placeholder="اسم الدرس بالتحديد"></div><div class="field"><label>الكتاب المرتبط</label><select id="classPdf"><option value="">بدون كتاب</option></select></div><button class="btn" style="width:100%" id="startLessonBtn" onclick="startLesson()">ابدأ الشرح الآن</button><p class="muted">ملاحظة: لو عايزة مطابقة دقيقة للمنهج، ارفعي كتاب الوزارة أو حددي الجزء المطلوب.</p></aside></div></section>
+<section class="page" id="library"><div class="grid2"><div class="card"><h3>مكتبة الكتب والمصادر</h3><p class="muted">ارفع كتاب PDF نصّي. هنستخرج النص المتاح، ونحلل الأفكار المستقلة ونرتبها. الملفات المصورة التي لا تحتوي طبقة نص تحتاج OCR غير متوفر في هذه النسخة.</p><div class="field"><label>اختيار ملف PDF</label><input type="file" id="pdfFile" accept="application/pdf"></div><button class="btn" id="uploadBtn" onclick="uploadPdf()">رفع الكتاب إلى المكتبة</button><div class="notice" id="uploadStatus">لم يتم رفع ملف بعد.</div><h3 style="margin-top:20px">كتبك المحفوظة</h3><div id="bookList" class="tablelist">لا توجد كتب.</div></div><div class="card"><h3>تحليل أفكار الكتاب</h3><p class="muted">بعد اختيار كتاب، اضغطي تحليل الأفكار. لكل فكرة تقدري تفتحي درس مستقل فيه شرح وسؤالان محلولان ثم سؤال تحليه بنفسك.</p><div class="field"><label>الكتاب المراد تحليله</label><select id="analyzePdf"><option value="">اختار كتاباً</option></select></div><button class="btn" id="analyzeBtn" onclick="analyzeBook()">حلّل أفكار الكتاب</button><div id="analysisNote" class="notice">ستظهر هنا ملاحظات حدود التحليل.</div><div id="ideaList"></div></div></div><div class="card hide" id="ideaLesson" style="margin-top:14px"><div class="stage-head"><h3 id="ideaTitle">شرح الفكرة</h3><button class="btn secondary" onclick="stopSpeech()">إيقاف الصوت</button></div><div class="teaching-scene"><div class="teacher" id="ideaTeacher"><div class="fallback-robot"><div class="robot-css"><div class="r-head"><div class="r-face"><i></i><i></i></div></div><div class="r-body"></div><div class="r-arm"><div class="r-pen"></div></div></div></div><div class="teacher-tag">مستر VOLTAGE</div></div><div class="boardbox"><div class="board-title"><span>SMART BOARD</span><span>شرح فكرة الكتاب</span></div><div class="board-lines" id="ideaBoard"></div></div></div><div class="prose" id="ideaExplanation" style="margin-top:10px"></div><div id="ideaQuestions"></div><div class="checkpoint"><h4>سؤال تحليه بنفسك</h4><div id="ideaPractice"></div><button class="btn" onclick="checkIdeaPractice()">صحّح إجابتي</button><div id="ideaPracticeFeedback" class="feedback"></div></div></div></section>
 <section class="page" id="dictionary">
 <div class="grid2">
  <div class="card">
@@ -1210,9 +1715,9 @@ body.class-immersive .board-lines{font-size:clamp(18px,2.3vw,32px)}
    <select id="dictionaryLanguage"><option value="english">English — إنجليزي</option><option value="arabic">العربية</option></select>
   </div>
   <div class="field"><label for="dictionaryWord">الكلمة</label>
-   <input id="dictionaryWord" maxlength="100" placeholder="اكتبي الكلمة هنا" autocomplete="off">
+   <input id="dictionaryWord" maxlength="100" placeholder="اكتب الكلمة هنا" autocomplete="off">
   </div>
-  <button class="btn" id="dictionarySearchBtn" onclick="searchDictionary()">ابحثي في القاموس</button>
+  <button class="btn" id="dictionarySearchBtn" onclick="searchDictionary()">ابحث في القاموس</button>
   <div id="dictionaryStatus" class="muted" style="margin-top:12px" aria-live="polite"></div>
  </div>
  <div class="card">
@@ -1225,21 +1730,39 @@ body.class-immersive .board-lines{font-size:clamp(18px,2.3vw,32px)}
  <div id="dictionaryResultBody" class="tablelist"></div>
 </div>
 </section>
-<section class="page" id="practice"><div class="grid2"><div class="card"><h3>التدريب الفردي</h3><div class="field"><label>المادة</label><select id="practiceSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس أو الفكرة</label><input id="practiceLesson" placeholder="حددي الموضوع"></div><div class="field"><label>المستوى</label><select id="practiceLevel"><option>متوسط</option><option>صعب</option><option>صعب جداً مع أسئلة تفكير عليا</option></select></div><button class="btn" onclick="makePractice()">أنشئ تدريباً جديداً</button><div class="notice">التدريب يتم إنشاؤه من جديد في كل مرة، وتظهر الإجابة والتفسير بعد التسليم.</div></div><div class="card"><h3>مساحة حل التدريب</h3><div id="practiceArea" class="muted">اختاري المادة والموضوع ثم أنشئي التدريب.</div></div></div></section>
-<section class="page" id="exams"><div class="grid2"><div class="card"><h3>نظام الامتحانات المتتابعة</h3><p class="muted">ابدئي بالمستوى الأول. بعد التصحيح تظهر نتيجة الاختبار وزر الانتقال للمستوى التالي. كل نتيجة تُحفظ في سجل التقدم.</p><div class="field"><label>المادة</label><select id="examSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>نطاق الامتحان</label><input id="examLesson" placeholder="درس محدد أو مراجعة عامة"></div><div class="field"><label>عدد الأسئلة</label><select id="examCount"><option>5</option><option selected>10</option><option>15</option><option>20</option></select></div><div class="notice" id="examLevelNote">المستوى الحالي: الأول — تأسيس وقياس فهم.</div><button class="btn" id="makeExamBtn" onclick="makeExam()">ابدأ الامتحان الأول</button></div><div class="card"><h3>ورقة الامتحان والتصحيح</h3><div id="examArea" class="muted">ستظهر الأسئلة هنا.</div></div></div></section>
+<section class="page" id="practice"><div class="grid2"><div class="card"><h3>التدريب الفردي</h3><div class="field"><label>المادة</label><select id="practiceSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>الدرس أو الفكرة</label><input id="practiceLesson" placeholder="حددي الموضوع"></div><div class="field"><label>المستوى</label><select id="practiceLevel"><option>متوسط</option><option>صعب</option><option>صعب جداً مع أسئلة تفكير عليا</option></select></div><button class="btn" onclick="makePractice()">أنشئ تدريباً جديداً</button><div class="notice">التدريب يتم إنشاؤه من جديد في كل مرة، وتظهر الإجابة والتفسير بعد التسليم.</div></div><div class="card"><h3>مساحة حل التدريب</h3><div id="practiceArea" class="muted">اختار المادة والموضوع ثم أنشئي التدريب.</div></div></div></section>
+<section class="page" id="exams"><div class="grid2"><div class="card"><h3>نظام الامتحانات المتتابعة</h3><p class="muted">ابدأ بالمستوى الأول. بعد التصحيح تظهر نتيجة الاختبار وزر الانتقال للمستوى التالي. كل نتيجة تُحفظ في سجل التقدم.</p><div class="field"><label>المادة</label><select id="examSubject">{% for s in subjects %}<option value="{{s.id}}">{{s.name}}</option>{% endfor %}</select></div><div class="field"><label>نطاق الامتحان</label><input id="examLesson" placeholder="درس محدد أو مراجعة عامة"></div><div class="field"><label>عدد الأسئلة</label><select id="examCount"><option value="20" selected>20 سؤالاً</option></select></div><div class="notice">الامتحان مكوّن من 6 أسئلة سهلة و8 متوسطة و6 صعبة، مع وقت محدد بيتحسب تلقائيًا.</div><div class="notice" id="examLevelNote">المستوى الحالي: الأول — تأسيس وقياس فهم.</div><button class="btn" id="makeExamBtn" onclick="makeExam()">ابدأ الامتحان الأول</button></div><div class="card"><h3>ورقة الامتحان والتصحيح</h3><div id="examArea" class="muted">ستظهر الأسئلة هنا.</div></div></div></section>
 <section class="page" id="progress"><div class="cards"><div class="stat"><span>متوسط الدرجات</span><b id="pAverage">0%</b></div><div class="stat"><span>عدد الامتحانات</span><b id="pExams">0</b></div><div class="stat"><span>الحصص المسجلة</span><b id="pLessons">0</b></div><div class="stat"><span>معدل الإجابات الصحيحة</span><b id="pMastery">0%</b></div></div><div class="grid2"><div class="card"><h3>مستواك حسب المادة</h3><div id="masteryList" class="tablelist">لا توجد بيانات كافية بعد.</div></div><div class="card"><h3>آخر الامتحانات والحصص</h3><div id="recentList" class="tablelist">لا توجد نتائج بعد.</div></div></div></section>
-<section class="page" id="settings"><div class="card" style="max-width:700px"><h3>ملف الطالبة وإعدادات التعلم</h3><div class="field"><label>اسم الطالبة</label><input id="studentName" placeholder="اكتبي اسم الطالبة"></div><div class="field"><label>الهدف الدراسي</label><input id="studentTarget" value="تحسين الفهم والتحصيل"></div><button class="btn" onclick="saveProfile()">حفظ البيانات</button><div class="notice">الاسم والتقدم والمحادثات والنتائج تُحفظ محلياً في قاعدة بيانات المشروع على الجهاز. لا تشاركي مفاتيح API أو بيانات شخصية حساسة.</div><h3>حالة النظام</h3><div id="systemInfo" class="muted">جاري فحص النظام...</div>
-<div style="margin-top:18px">
-<button class="btn" onclick="if(window.VoltageAndroid){VoltageAndroid.exportVoltageLog()}else{alert('ميزة التصدير غير متاحة في هذه النسخة')}">تصدير سجل البرنامج TXT</button>
-<p class="muted">احفظ سجل التشغيل والأخطاء لمراجعته عند حدوث مشكلة.</p>
-</div></div></section>
-</main></div><div class="modal" id="welcomeModal"><div class="modalbox"><div class="logo">V</div><h2>أهلاً بيكي في VOLTAGE EDU AI</h2><p class="muted">اكتبي اسم الطالبة عشان نجهز مساحة التعلم ونتابع التقدم.</p><div class="field"><label>اسم الطالبة</label><input id="welcomeName" placeholder="اسم الطالبة"></div><button class="btn" style="width:100%" onclick="saveWelcome()">ابدئي رحلتك التعليمية</button></div></div>
+<section class="page" id="settings"><div class="v4-settings-grid">
+<div class="card"><small class="v4-kicker">YOUR LEARNING PROFILE</small><h3>البيانات العامة</h3>
+<div class="field"><label>الاسم</label><input id="studentName" placeholder="اسم الطالب / الطالبة"></div>
+<div class="field"><label>السنة الدراسية</label><select id="profileGrade"></select></div>
+<div class="field"><label>المدرسة (اختياري)</label><input id="profileSchool" placeholder="اسم المدرسة"></div>
+<div class="field"><label>المحافظة (اختياري)</label><input id="profileGovernorate" placeholder="المحافظة"></div>
+<div class="field"><label>الهدف الدراسي</label><input id="studentTarget" value="تحسين الفهم والتحصيل"></div>
+<button class="btn" onclick="saveProfile()">حفظ البيانات</button>
+</div>
+<div class="card"><small class="v4-kicker">AI CONNECTION</small><h3>إعدادات الذكاء الاصطناعي</h3>
+<p class="muted">مفتاح Gemini بيتحفظ في مساحة التطبيق الخاصة على الجهاز، ومش بيتعرض في الصفحة بعد الحفظ.</p>
+<div class="field"><label>مفتاح Gemini API</label><input id="geminiKeyInput" type="password" autocomplete="off" placeholder="AIza..."></div>
+<button class="btn" onclick="saveGeminiKey()">حفظ المفتاح بأمان</button><div id="apiKeyStatus" class="v4-notice">جاري فحص حالة الاتصال...</div>
+<div class="v4-help"><h4>تجيب مفتاح Gemini منين؟</h4><ol><li>افتح <b>Google AI Studio</b>.</li><li>سجّل الدخول بحساب Google.</li><li>افتح صفحة API keys.</li><li>اضغط Create API key.</li><li>انسخ المفتاح والصقه هنا، ومتبعتهوش لأي حد.</li></ol><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">فتح Google AI Studio ↗</a></div>
+</div>
+<div class="card"><h3>التذكيرات والإشعارات</h3><p class="muted">الإشعارات اختيارية. لو وافقت، نقدر نفكّرك مرة واحدة يوميًا في الموعد اللي تختاره، وهنوقف تذكير اليوم لو حضرت حصة بالفعل.</p><button class="btn secondary" onclick="enableNotifications()">طلب إذن الإشعارات</button><div class="field" style="margin-top:14px"><label>ميعاد التذكير اليومي</label><input type="time" id="dailyReminderTime" value="18:00"></div><button class="btn" onclick="saveDailyReminder()">تفعيل التذكير اليومي</button><button class="btn secondary" onclick="cancelDailyReminder()">إيقاف التذكيرات</button><div class="field" style="margin-top:14px"><label>تذكير لمرة واحدة</label><input type="datetime-local" id="lessonReminderAt"></div><div class="field"><label>رسالة التذكير</label><input id="lessonReminderText" maxlength="90" value="المستر مستنيك، لما تكون جاهز فيه حصة قصيرة مستنياك."></div><button class="btn" onclick="scheduleLessonReminder()">حفظ التذكير لمرة واحدة</button><div id="reminderStatus" class="v4-notice">مش هنرسل إشعارات إلا بعد موافقتك.</div><hr style="border-color:#263d5b;margin:15px 0"><h3>الصوت المصري</h3><p id="speechStatus" class="muted">الصوت العربي بيتحدد حسب الأصوات المثبتة على جهازك.</p><button class="btn secondary" onclick="loadNativeVoices()">عرض أصوات العربية المتاحة</button><div class="field"><label>اختيار الصوت</label><select id="nativeVoiceSelect"><option value="">اعرض الأصوات أولاً</option></select></div><button class="btn secondary" onclick="applyNativeVoice()">استخدام الصوت المحدد</button><button class="btn secondary" onclick="testNativeVoice()">تجربة الصوت</button><button class="btn secondary" onclick="go('updates')">فتح مركز التحديثات</button></div>
+</div></section>
+<section class="page active" id="updates"><div class="card v4-update-card"><div class="v4-update-icon">↻</div><small class="v4-kicker">VOLTAGE UPDATE CENTER</small><h2>مركز تحديث VOLTAGE</h2><p>بنفحص الإصدار الجديد. التحديث لا يتم تثبيته إلا بعد ضغطك وموافقتك.</p><div class="v4-update-progress"><i id="updateProgressFill"></i></div><div class="field"><label>رابط ملف تحديثات التطبيق (HTTPS)</label><input id="updateManifestUrl" type="url" placeholder="https://example.com/update-manifest.json"></div><button class="btn secondary" onclick="saveUpdateManifestUrl()">حفظ رابط قناة التحديثات</button><div id="updateStatus">اضغط فحص التحديثات للاتصال بقناة الإصدارات.</div><button class="btn" onclick="checkForUpdates()">فحص التحديثات</button><button class="btn hide" id="downloadUpdateBtn" onclick="downloadAvailableUpdate()">تنزيل وتثبيت التحديث</button><p id="updateNotes" class="muted"></p><button class="btn vf-update-skip" onclick="vfContinueFromUpdates()">متابعة إلى بيانات الطالب ←</button><p class="muted">هننزّل الملف ونتحقق من بصمته قبل فتح شاشة تثبيت Android. التثبيت لن يتم إلا بموافقتك.</p></div></section>
+<section class="page" id="teacherStatus"><div class="card v4-update-card"><div class="v4-update-icon">☕</div><small class="v4-kicker">CLASSROOM STATUS</small><h2 id="teacherStatusTitle">المستر هيأجل الحصة مؤقتاً</h2><p id="teacherStatusMessage">حصلت مشكلة مؤقتة أثناء تجهيز الحصة. بياناتك محفوظة.</p><button class="btn" onclick="go('home')">العودة للرئيسية</button></div></section>
+</main></div>
+<nav class="vf-bottom" aria-label="التنقل الرئيسي"><button class="active" data-vf-page="home" onclick="go('home')"><span>⌂</span>الرئيسية</button><button data-vf-page="library" onclick="go('library')"><span>▤</span>الكتب</button><button data-vf-page="progress" onclick="go('progress')"><span>◫</span>إنجازاتي</button><button data-vf-page="practice" onclick="go('practice')"><span>✦</span>تدريب</button></nav><button class="vf-settings-fab" aria-label="الإعدادات" onclick="go('settings')">⚙</button>
+<div class="vf-gate" id="vfGate"><div class="vf-gate-card" id="vfGateCard"></div></div><div class="vf-toast" id="vfToast"></div>
+<div class="vf-gate" id="vfVoiceGate"><div class="vf-gate-card"><div class="vf-gate-art">🎙️</div><h2>اختار صوت المستر</h2><p>اختار صوت عربي مصري من الأصوات المثبتة على جهازك. عدد الأصوات المتاحة بيعتمد على محرك الصوت عندك.</p><div class="field"><label>الصوت العربي المتاح على جهازك</label><select id="vfVoiceSelect"><option value="">جاري تحميل الأصوات...</option></select></div><div class="field"><label>طبقة الصوت وطريقة الأداء</label><select id="vfVoiceStyle"><option value="male_low">رجالي هادي</option><option value="male_clear" selected>رجالي واضح</option><option value="female_warm">حريمي هادي</option><option value="female_bright">حريمي حيوي</option></select><small class="muted">الطبقة بتتظبط من محرك الصوت المثبّت على جهازك؛ توفر الأصوات المصرية بيختلف من جهاز للتاني.</small></div><div class="vf-gate-actions"><button class="btn secondary" onclick="vfCloseVoice()">إلغاء</button><button class="btn" onclick="vfConfirmVoice()">ابدأ الحصة</button></div><div class="muted" id="vfVoiceNote"></div></div></div>
+<div class="vf-gate" id="vfSolveGate"><div class="vf-gate-card"><div class="vf-gate-art">📘</div><h2>حل أسئلة كتابك</h2><p>اختار كتاب PDF مرفوع واكتب السؤال. المستر هيشرح طريقة الحل خطوة بخطوة اعتمادًا على النص المتاح من الكتاب.</p><div class="field"><label>الكتاب</label><select id="vfSolveBook"><option value="">اختار كتاب PDF</option></select></div><div class="field"><label>السؤال</label><textarea id="vfSolveQuestion" placeholder="اكتب السؤال هنا..."></textarea></div><button class="btn" onclick="vfSolvePdf()">اشرح طريقة الحل</button><div class="notice" id="vfSolveResult">الكتاب مطلوب في وضع حل الأسئلة.</div><button class="btn secondary vf-update-skip" onclick="document.getElementById('vfSolveGate').classList.remove('show')">إغلاق</button></div></div>
 <script>
 const $=id=>document.getElementById(id);let currentPdf='',books=[],activeLesson=null,activeSegment=null,segmentIndex=0,boardTimer=null,boardPaused=false,boardQueue=[],voiceEnabled=true,lastSpeech='',activeQuiz=null,practiceQuiz=null,examLevel=1,ideaPractice=null,threeReady=false;
-const names={home:'لوحة التحكم',classroom:'الفصل الذكي',library:'مكتبة الكتب',dictionary:'قاموس اللغة',practice:'التدريب الفردي',exams:'الامتحانات المتتابعة',progress:'متابعة المستوى',settings:'الإعدادات'};
-function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===page));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));$('pageTitle').textContent=names[page]||'VOLTAGE EDU AI';$('pageSub').textContent=page==='classroom'?'مدرسك يشرح ويكتب ويسألك قبل الانتقال':'مساحتك التعليمية الذكية';$('sidebar').classList.remove('open');if(page==='progress')loadProgress();if(page==='library')loadBooks();if(page==='dictionary')loadDictionaryHistory();if(page==='classroom')requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')))}
+const names={home:'الرئيسية',classroom:'الفصل المباشر',library:'مكتبة المناهج',dictionary:'قاموس اللغة',practice:'التدريب الفردي',exams:'الامتحانات المتتابعة',progress:'متابعة المستوى',settings:'الملف الشخصي',updates:'مركز التحديثات',teacherStatus:'حالة الحصة'};
+function go(page){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===page));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));$('pageTitle').textContent=names[page]||'VOLTAGE EDU AI';$('pageSub').textContent=page==='classroom'?'مدرسك يشرح ويكتب ويسألك قبل الانتقال':'مساحتك التعليمية الذكية';$('sidebar').classList.remove('open');if(page==='progress')loadProgress();if(page==='library')loadBooks();if(page==='dictionary')loadDictionaryHistory();if(page==='settings')loadProfileIntoSettings();if(page==='updates'&&window.VoltageAndroid&&VoltageAndroid.getUpdateManifestUrl&&$('updateManifestUrl'))$('updateManifestUrl').value=VoltageAndroid.getUpdateManifestUrl();if(page==='classroom')requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')))}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));function toggleMenu(){$('sidebar').classList.toggle('open')}
-async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||'حدث خطأ في الاتصال');return d}
+async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});let d={};try{d=await r.json()}catch(e){}if(!r.ok){const msg=d.user_message||d.error||d.message||'المستر قابلته مشكلة صغيرة. جرّب تاني بعد شوية.';try{if(typeof vfToast==='function')vfToast(msg)}catch(e){}throw Error(msg)}return d}
 function trackClientEvent(event,index){
  try{
   fetch('/api/client-event',{
@@ -1386,10 +1909,15 @@ function toggleSpeech(){voiceEnabled=!voiceEnabled;trackClientEvent('SPEECH_TOGG
 function paintBoard(lines,title,host='boardLines'){clearTimeout(boardTimer);boardQueue=[title||'',...(lines||[])].filter(Boolean);boardPaused=false;$(host).textContent='';if(host==='boardLines')$('boardTitle').textContent=title||'شرح الدرس';writeBoard(host)}
 function writeBoard(host='boardLines'){if(boardPaused||!boardQueue.length){window.__voltageWriting=false;return}const line=String(boardQueue.shift()||'');const el=$(host);const div=document.createElement('div');div.className='chalk-line';el.appendChild(div);if(host==='boardLines'&&$('teacher'))$('teacher').classList.add('talking');let i=0;window.__voltageWriting=true;const type=()=>{if(boardPaused){boardTimer=setTimeout(type,100);return}div.textContent=line.slice(0,++i);if(i<line.length){boardTimer=setTimeout(type,Math.max(24,Math.min(65,950/Math.max(12,line.length))))}else{window.__voltageWriting=false;boardTimer=setTimeout(()=>writeBoard(host),550)}};type()}
 function pauseBoard(){boardPaused=!boardPaused;if(!boardPaused)writeBoard()};function replayBoard(){if(activeSegment)paintBoard(activeSegment.board_lines,activeSegment.title)}
-async function startLessonFromHome(){$('classSubject').value=$('homeSubject').value;$('classLesson').value=$('homeLesson').value;$('classPdf').value=$('homePdf').value;currentPdf=$('homePdf').value;go('classroom');await startLesson()}
-async function startLesson(){const subject=$('classSubject').value,lesson=$('classLesson').value.trim(),pdf_id=$('classPdf').value;currentPdf=pdf_id;if(!lesson){alert('اكتبي اسم الدرس الأول.');return}const b=$('startLessonBtn');b.disabled=true;b.textContent='المستر بيجهز خطة الحصة...';$('lessonExplanation').textContent='جاري إعداد مراحل الحصة والأسئلة...';try{const d=await api('/api/lesson/start',{subject,lesson,pdf_id});activeLesson=d;segmentIndex=0;$('classTitle').textContent=d.title;$('coverageNote').textContent=d.coverage_note||'خطة الحصة جاهزة.';$('objectives').innerHTML='';(d.objectives||[]).forEach((x,i)=>{const p=document.createElement('div');p.className='listrow';p.textContent=(i+1)+'. '+x;$('objectives').appendChild(p)});go('classroom');await runPrepCountdown();showSegment(d.segment,0,d.total_segments)}catch(e){$('lessonExplanation').textContent='تعذر بدء الحصة: '+e.message}finally{b.disabled=false;b.textContent='ابدأ الشرح الآن'}}
+async function startLessonFromHome(){$('classSubject').value=selectedSubject;$('classLesson').value=$('homeLesson').value;$('classPdf').value=$('homePdf').value;currentPdf=$('homePdf').value;go('classroom');await startLesson()}
+async function startLesson(){const subject=selectedSubject||$('classSubject').value,lesson=$('classLesson').value.trim(),pdf_id=$('classPdf').value;currentPdf=pdf_id;if(!lesson){alert('اختار درساً من الفهرس أو اكتب عنوانه الأول.');return}await enterImmersiveClass();await vfTeacherIntro();const b=$('startLessonBtn');b.disabled=true;b.textContent='المستر بيجهز خطة الحصة...';$('lessonExplanation').textContent='جاري إعداد مراحل الحصة والأسئلة...';try{const d=await api('/api/lesson/start',{subject,lesson,pdf_id,grade_id:selectedGrade});activeLesson=d;segmentIndex=0;$('classTitle').textContent=d.title;$('coverageNote').textContent=d.coverage_note||'خطة الحصة جاهزة.';$('objectives').innerHTML='';(d.objectives||[]).forEach((x,i)=>{const p=document.createElement('div');p.className='listrow';p.textContent=(i+1)+'. '+x;$('objectives').appendChild(p)});go('classroom');if(window.VoltageAndroid&&VoltageAndroid.markLessonAttended)VoltageAndroid.markLessonAttended();await runPrepCountdown();notifyStudent('المستر جاهز','الحصة جاهزة. يلا نبدأ!');showSegment(d.segment,0,d.total_segments)}catch(e){exitImmersiveClass();document.getElementById('voltagePrepMonitor')?.classList.remove('active');const msg=e.message||'حصلت مشكلة غير متوقعة.';$('lessonExplanation').textContent=msg;notifyStudent('تأجيل الحصة',msg);$('teacherStatusTitle').textContent=msg.includes('ضغط على خدمة الشرح')?'المستر عنده شغل كتير دلوقتي':'المستر هيأجل الحصة دلوقتي';
+$('teacherStatusMessage').textContent=msg.includes('ضغط على خدمة الشرح')?'هيأجل الحصة لوقت تاني عشان ضغط الخدمة. بياناتك واختيارك محفوظين.':msg;
+go('teacherStatus');}finally{b.disabled=false;b.textContent='ابدأ الشرح الآن'}}
 function showSegment(s,index,total){
  activeSegment=s;segmentIndex=index;
+  const pct=Math.max(0,Math.min(100,((index+1)/Math.max(1,total))*100));
+  if($('videoProgressFill'))$('videoProgressFill').style.width=pct+'%';
+  if($('videoProgressLabel'))$('videoProgressLabel').textContent=`المرحلة ${index+1} / ${total} • LIVE`;
  $('segmentCounter').textContent=`المرحلة ${index+1} من ${total}`;
  $('segmentTitle').textContent=s.title||'شرح المرحلة';
  $('lessonExplanation').textContent=s.explanation||'';
@@ -1592,7 +2120,7 @@ async function presentQuestionOnBoard(seg,runId){
  const cp=seg.checkpoint||{};
  const question=String(cp.question||'سؤال التحقق من الفهم');
  const options=Array.isArray(cp.options)?cp.options.slice(0,4):[];
- $('boardTitle').textContent='سؤال على السبورة — اختاري الإجابة بالضغط عليها';
+ $('boardTitle').textContent='سؤال على السبورة — اختار الإجابة بالضغط عليها';
  $('boardLines').textContent='';
  await writeBoardLine('سؤال: '+question,runId);
  for(let i=0;i<options.length;i++){
@@ -1603,7 +2131,7 @@ async function presentQuestionOnBoard(seg,runId){
  $('boardLines').querySelectorAll('.board-choice').forEach(b=>b.disabled=false);
  const hint=document.createElement('button');hint.type='button';hint.className='board-hint';hint.textContent='اظهار تلميح';hint.onclick=()=>showHint();
  $('boardLines').appendChild(hint);
- const note=document.createElement('div');note.className='board-instruction';note.textContent='اضغطي على الاختيار الصحيح مباشرة من السبورة';$('boardLines').appendChild(note);
+ const note=document.createElement('div');note.className='board-instruction';note.textContent='اضغط على الاختيار الصحيح مباشرة من السبورة';$('boardLines').appendChild(note);
  $('boardLines').scrollTop=$('boardLines').scrollHeight;
  setTeacherMode('explaining');
 }
@@ -1614,7 +2142,7 @@ function presentUnderstandingPrompt(extraFeedback=''){
 
  const question=document.createElement('div');
  question.className='board-instruction';
- question.textContent='فهمتي الجزء ده؟';
+ question.textContent='فهمت الجزء ده؟';
  question.style.cssText='font-size:19px;font-weight:bold;margin:18px 0;text-align:center';
  board.appendChild(question);
 
@@ -1676,7 +2204,7 @@ function presentUnderstandingPrompt(extraFeedback=''){
  board.scrollTop=board.scrollHeight;
 
  const spoken=(extraFeedback ? extraFeedback+' ' : '')+
- 'فهمتي الجزء ده؟ لو فهمتي اضغطي آه فهمت، ولو محتاجة شرح بطريقة تانية اضغطي لا.';
+ 'فهمت الجزء ده؟ لو فهمت اضغط آه فهمت، ولو محتاج شرح بطريقة تانية اضغط لا.';
  say(spoken);
 }
 
@@ -1799,7 +2327,7 @@ async function searchDictionary(){
  const word=$('dictionaryWord').value.trim();
  const language=$('dictionaryLanguage').value;
  const button=$('dictionarySearchBtn');
- if(!word){$('dictionaryStatus').textContent='اكتبي كلمة الأول.';return}
+ if(!word){$('dictionaryStatus').textContent='اكتب الكلمة الأول.';return}
  button.disabled=true;button.textContent='جاري البحث...';
  $('dictionaryStatus').textContent='بنراجع المعاني والاستخدامات...';
  try{
@@ -1808,9 +2336,9 @@ async function searchDictionary(){
   $('dictionaryStatus').textContent='تم العثور على نتيجة. راجعي السياق لأن بعض الكلمات لها أكثر من معنى.';
   await loadDictionaryHistory();
  }catch(error){
-  $('dictionaryStatus').textContent='تعذر البحث: '+error.message;
+  $('dictionaryStatus').textContent=error.message||'المستر مش قادر يفتح القاموس دلوقتي.';
  }finally{
-  button.disabled=false;button.textContent='ابحثي في القاموس';
+  button.disabled=false;button.textContent='ابحث في القاموس';
  }
 }
 async function loadDictionaryHistory(){
@@ -1837,21 +2365,30 @@ $('dictionaryWord')?.addEventListener('keydown',event=>{
  if(event.key==='Enter')searchDictionary();
 });
 
-async function uploadPdf(){const f=$('pdfFile').files[0];if(!f){alert('اختاري ملف PDF.');return}const b=$('uploadBtn');b.disabled=true;b.textContent='جاري قراءة الكتاب...';$('uploadStatus').textContent='يتم استخراج النص من صفحات PDF...';try{const fd=new FormData();fd.append('file',f);const r=await fetch('/api/upload',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw Error(d.error);$('uploadStatus').textContent=`تم رفع ${d.filename} — ${d.pages} صفحة، وتم استخراج ${d.chars} حرفاً.`;await loadBooks();$('analyzePdf').value=d.pdf_id;$('classPdf').value=d.pdf_id;$('homePdf').value=d.pdf_id}catch(e){$('uploadStatus').textContent=e.message}finally{b.disabled=false;b.textContent='رفع الكتاب إلى المكتبة'}}
-async function loadBooks(){try{const d=await api('/api/pdf/list');books=d.items||[];['analyzePdf','classPdf','homePdf'].forEach(id=>{const el=$(id),v=el.value;el.innerHTML=(id==='homePdf'||id==='classPdf'?'<option value="">بدون كتاب مرفوع</option>':'<option value="">اختاري كتاباً</option>');books.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.filename;el.appendChild(o)});if(books.some(x=>x.id===v))el.value=v});$('statBooks').textContent=books.length;$('bookList').innerHTML='';if(!books.length)$('bookList').textContent='لا توجد كتب محفوظة.';books.forEach(x=>{const row=document.createElement('div');row.className='listrow';const span=document.createElement('span');span.textContent=x.filename+' — '+x.chars+' حرف';const btn=document.createElement('button');btn.className='btn secondary';btn.textContent='حلّل';btn.onclick=()=>{$('analyzePdf').value=x.id;analyzeBook()};row.append(span,btn);$('bookList').append(row)})}catch(e){console.log(e)}}
-async function analyzeBook(){const id=$('analyzePdf').value;if(!id){alert('اختاري كتاباً.');return}const b=$('analyzeBtn');b.disabled=true;b.textContent='جاري تحليل الأفكار...';$('ideaList').innerHTML='يتم استخراج الأفكار ودمج المتكرر...';try{const d=await api('/api/book/analyze',{pdf_id:id});$('analysisNote').textContent=d.coverage_note||'تم التحليل.';$('ideaList').innerHTML='';d.ideas.forEach((x,i)=>{const card=document.createElement('div');card.className='idea';const h=document.createElement('h4');h.textContent=(i+1)+'. '+x.title;const p=document.createElement('p');p.textContent=x.description+'\nنوع الفكرة: '+(x.kind||'فكرة من المصدر')+'\nالدليل: '+(x.evidence||'');const btn=document.createElement('button');btn.className='btn';btn.textContent='اشرح الفكرة + سؤالين محلولين';btn.onclick=()=>teachIdea(x.id);card.append(h,p,btn);$('ideaList').append(card)})}catch(e){$('ideaList').textContent='تعذر تحليل الكتاب: '+e.message}finally{b.disabled=false;b.textContent='حلّل أفكار الكتاب'}}
-async function teachIdea(id){$('ideaLesson').classList.remove('hide');$('ideaTitle').textContent='المستر بيجهز شرح الفكرة...';$('ideaExplanation').textContent='جاري بناء الشرح والسؤالين...';try{const d=await api('/api/book/idea',{idea_id:id,subject:$('homeSubject').value});$('ideaTitle').textContent=d.idea_title;$('ideaExplanation').textContent=d.concept_explanation+'\n\nالمصدر: '+(d.source_note||'');paintBoard(d.board_lines,d.idea_title,'ideaBoard');$('ideaQuestions').innerHTML='';(d.questions||[]).slice(0,2).forEach((q,i)=>{const box=document.createElement('div');box.className='card';box.style.marginTop='10px';const h=document.createElement('h3');h.textContent='السؤال المحلول '+(i+1);const p=document.createElement('div');p.className='prose';p.textContent=q.question+'\n\nلماذا اخترنا السؤال؟ '+q.why_this_question+'\n\nالمعطيات:\n'+(q.givens||[]).join('\n')+'\n\n'+(q.steps||[]).map((s,j)=>`${j+1}. ${s.title}\n${s.work}\nعلى السبورة: ${s.board}`).join('\n\n')+'\n\nالإجابة النهائية: '+q.final_answer;box.append(h,p);$('ideaQuestions').append(box)});ideaPractice=d.independent_practice;$('ideaPractice').textContent=ideaPractice.question;$('ideaPractice').append(document.createElement('br'));ideaPractice.options.forEach((o,i)=>{const lab=document.createElement('label');lab.className='option';const inp=document.createElement('input');inp.type='radio';inp.name='ideaPractice';inp.value=i;const sp=document.createElement('span');sp.textContent=o;lab.append(inp,sp);$('ideaPractice').append(lab)});say(d.concept_explanation+'\n'+(d.questions||[]).map(q=>q.question+' '+q.steps.map(s=>s.work).join(' ')).join('\n'))}catch(e){$('ideaExplanation').textContent='تعذر شرح الفكرة: '+e.message}}
+async function uploadPdf(){const f=$('pdfFile').files[0];if(!f){alert('اختار ملف PDF.');return}const b=$('uploadBtn');b.disabled=true;b.textContent='جاري قراءة الكتاب...';$('uploadStatus').textContent='يتم استخراج النص من صفحات PDF...';try{const fd=new FormData();fd.append('file',f);const r=await fetch('/api/upload',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw Error(d.error);$('uploadStatus').textContent=`تم رفع ${d.filename} — ${d.pages} صفحة، وتم استخراج ${d.chars} حرفاً.`;await loadBooks();$('analyzePdf').value=d.pdf_id;$('classPdf').value=d.pdf_id;$('homePdf').value=d.pdf_id}catch(e){$('uploadStatus').textContent=e.message}finally{b.disabled=false;b.textContent='رفع الكتاب إلى المكتبة'}}
+async function loadBooks(){try{const d=await api('/api/pdf/list');books=d.items||[];['analyzePdf','classPdf','homePdf'].forEach(id=>{const el=$(id),v=el.value;el.innerHTML=(id==='homePdf'||id==='classPdf'?'<option value="">بدون كتاب مرفوع</option>':'<option value="">اختار كتاباً</option>');books.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.filename;el.appendChild(o)});if(books.some(x=>x.id===v))el.value=v});$('statBooks').textContent=books.length;$('bookList').innerHTML='';if(!books.length)$('bookList').textContent='لا توجد كتب محفوظة.';books.forEach(x=>{const row=document.createElement('div');row.className='listrow';const span=document.createElement('span');span.textContent=x.filename+' — '+x.chars+' حرف';const btn=document.createElement('button');btn.className='btn secondary';btn.textContent='حلّل';btn.onclick=()=>{$('analyzePdf').value=x.id;analyzeBook()};row.append(span,btn);$('bookList').append(row)})}catch(e){console.log(e)}}
+async function analyzeBook(){const id=$('analyzePdf').value;if(!id){alert('اختار كتاباً.');return}const b=$('analyzeBtn');b.disabled=true;b.textContent='جاري تحليل الأفكار...';$('ideaList').innerHTML='يتم استخراج الأفكار ودمج المتكرر...';try{const d=await api('/api/book/analyze',{pdf_id:id});$('analysisNote').textContent=d.coverage_note||'تم التحليل.';$('ideaList').innerHTML='';d.ideas.forEach((x,i)=>{const card=document.createElement('div');card.className='idea';const h=document.createElement('h4');h.textContent=(i+1)+'. '+x.title;const p=document.createElement('p');p.textContent=x.description+'\nنوع الفكرة: '+(x.kind||'فكرة من المصدر')+'\nالدليل: '+(x.evidence||'');const btn=document.createElement('button');btn.className='btn';btn.textContent='اشرح الفكرة + سؤالين محلولين';btn.onclick=()=>teachIdea(x.id);card.append(h,p,btn);$('ideaList').append(card)})}catch(e){$('ideaList').textContent='تعذر تحليل الكتاب: '+e.message}finally{b.disabled=false;b.textContent='حلّل أفكار الكتاب'}}
+async function teachIdea(id){$('ideaLesson').classList.remove('hide');$('ideaTitle').textContent='المستر بيجهز شرح الفكرة...';$('ideaExplanation').textContent='جاري بناء الشرح والسؤالين...';try{const d=await api('/api/book/idea',{idea_id:id,subject:selectedSubject});$('ideaTitle').textContent=d.idea_title;$('ideaExplanation').textContent=d.concept_explanation+'\n\nالمصدر: '+(d.source_note||'');paintBoard(d.board_lines,d.idea_title,'ideaBoard');$('ideaQuestions').innerHTML='';(d.questions||[]).slice(0,2).forEach((q,i)=>{const box=document.createElement('div');box.className='card';box.style.marginTop='10px';const h=document.createElement('h3');h.textContent='السؤال المحلول '+(i+1);const p=document.createElement('div');p.className='prose';p.textContent=q.question+'\n\nلماذا اخترنا السؤال؟ '+q.why_this_question+'\n\nالمعطيات:\n'+(q.givens||[]).join('\n')+'\n\n'+(q.steps||[]).map((s,j)=>`${j+1}. ${s.title}\n${s.work}\nعلى السبورة: ${s.board}`).join('\n\n')+'\n\nالإجابة النهائية: '+q.final_answer;box.append(h,p);$('ideaQuestions').append(box)});ideaPractice=d.independent_practice;$('ideaPractice').textContent=ideaPractice.question;$('ideaPractice').append(document.createElement('br'));ideaPractice.options.forEach((o,i)=>{const lab=document.createElement('label');lab.className='option';const inp=document.createElement('input');inp.type='radio';inp.name='ideaPractice';inp.value=i;const sp=document.createElement('span');sp.textContent=o;lab.append(inp,sp);$('ideaPractice').append(lab)});say(d.concept_explanation+'\n'+(d.questions||[]).map(q=>q.question+' '+q.steps.map(s=>s.work).join(' ')).join('\n'))}catch(e){$('ideaExplanation').textContent='تعذر شرح الفكرة: '+e.message}}
 function checkIdeaPractice(){const a=document.querySelector('input[name="ideaPractice"]:checked');if(!a||!ideaPractice)return;const ok=Number(a.value)===ideaPractice.correct_index;$('ideaPracticeFeedback').textContent=(ok?'إجابة صحيحة! ':'إجابة غير صحيحة. ')+(ideaPractice.feedback||'');$('ideaPracticeFeedback').className='feedback '+(ok?'success':'error')}
-async function makeQuizCommon(subject,lesson,level,count,area){area.textContent='جاري إنشاء الأسئلة...';const d=await api('/api/quiz',{subject,lesson,level,count,pdf_id:currentPdf});activeQuiz={...d,subject};renderQuiz(d,area);return d}
-function renderQuiz(d,area){area.innerHTML='';const h=document.createElement('h3');h.textContent=d.title;area.append(h);const ins=document.createElement('p');ins.className='muted';ins.textContent=d.instructions||'اختاري إجابة واحدة.';area.append(ins);d.questions.forEach((q,i)=>{const box=document.createElement('div');box.className='idea';const p=document.createElement('p');p.textContent=(i+1)+') '+q.question;box.append(p);q.options.forEach((o,j)=>{const lab=document.createElement('label');lab.className='option';const inp=document.createElement('input');inp.type='radio';inp.name='quiz'+i;inp.value=j;const sp=document.createElement('span');sp.textContent=o;lab.append(inp,sp);box.append(lab)});area.append(box)});const btn=document.createElement('button');btn.className='btn';btn.textContent='تسليم وتصحيح';btn.onclick=()=>submitQuiz(area,d);area.append(btn)}
-async function submitQuiz(area,d){const answers=d.questions.map((q,i)=>{const x=area.querySelector(`input[name="quiz${i}"]:checked`);return x?Number(x.value):null});try{const r=await api('/api/submit-quiz',{subject:activeQuiz.subject,title:d.title,questions:d.questions,answers});const out=document.createElement('div');out.className='notice';out.textContent=`النتيجة: ${r.score} من ${r.total} — ${r.percent}%`;area.prepend(out);r.review.forEach((x,i)=>{const p=document.createElement('div');p.className='step';p.textContent=`السؤال ${i+1}: ${x.correct===x.chosen?'صحيح':'راجعي الإجابة'}\nالإجابة: ${d.questions[i].options[x.correct]}\n${x.explanation}`;area.append(p)});area.querySelector('button').disabled=true;loadDashboard();if(area.id==='examArea'){const next=document.createElement('button');next.className='btn';next.style.marginTop='12px';next.textContent='ابدئي المستوى التالي';next.onclick=()=>{examLevel++;updateExamLevel();makeExam()};area.append(next)}}catch(e){alert(e.message)}}
+async function makeQuizCommon(subject,lesson,level,count,area,examMode=false){area.textContent='جاري إنشاء الأسئلة...';const d=await api('/api/quiz',{subject,lesson,level,count,exam_mode:examMode,pdf_id:currentPdf});activeQuiz={...d,subject};renderQuiz(d,area);return d}
+let vfExamTimer=null,vfExamDeadline=0;
+function vfStopExamTimer(){if(vfExamTimer)clearInterval(vfExamTimer);vfExamTimer=null;}
+function vfStartExamTimer(area,total){vfStopExamTimer();vfExamDeadline=Date.now()+Math.max(1,total)*90000;const clock=document.createElement('div');clock.className='exam-clock';clock.id='vfExamClock';const left=document.createElement('span');left.textContent='الوقت المتبقي';const value=document.createElement('strong');value.textContent='30:00';const wrap=document.createElement('div');wrap.style.flex='1';const bar=document.createElement('div');bar.className='exam-progress';const fill=document.createElement('i');bar.append(fill);wrap.append(value,bar);clock.append(left,wrap);area.prepend(clock);const tick=()=>{const ms=Math.max(0,vfExamDeadline-Date.now()),sec=Math.ceil(ms/1000);value.textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');fill.style.width=(Math.max(0,ms/(Math.max(1,total)*90000))*100)+'%';if(ms<=0){vfStopExamTimer();vfToast('انتهى وقت الامتحان؛ بنصحح إجاباتك دلوقتي.');submitQuiz(area,activeQuiz)}};tick();vfExamTimer=setInterval(tick,1000);}
+function renderQuiz(d,area){area.innerHTML='';const h=document.createElement('h3');h.textContent=d.title;area.append(h);const ins=document.createElement('p');ins.className='muted';ins.textContent=d.instructions||'اختار إجابة واحدة.';area.append(ins);d.questions.forEach((q,i)=>{const box=document.createElement('div');box.className='idea';const p=document.createElement('p');p.textContent=(i+1)+') '+q.question;box.append(p);q.options.forEach((o,j)=>{const lab=document.createElement('label');lab.className='option';const inp=document.createElement('input');inp.type='radio';inp.name='quiz'+i;inp.value=j;const sp=document.createElement('span');sp.textContent=o;lab.append(inp,sp);box.append(lab)});area.append(box)});const btn=document.createElement('button');btn.className='btn';btn.textContent='تسليم وتصحيح';btn.onclick=()=>submitQuiz(area,d);area.append(btn);if(area.id==='examArea')vfStartExamTimer(area,d.questions.length)}
+async function submitQuiz(area,d){if(area.dataset.submitted==='1')return;area.dataset.submitted='1';if(area.id==='examArea')vfStopExamTimer();const answers=d.questions.map((q,i)=>{const x=area.querySelector(`input[name="quiz${i}"]:checked`);return x?Number(x.value):null});try{const r=await api('/api/submit-quiz',{subject:activeQuiz.subject,title:d.title,questions:d.questions,answers});const out=document.createElement('div');out.className='notice';out.textContent=`النتيجة: ${r.score} من ${r.total} — ${r.percent}%`;area.prepend(out);r.review.forEach((x,i)=>{const p=document.createElement('div');p.className='step';p.textContent=`السؤال ${i+1}: ${x.correct===x.chosen?'صحيح':'راجعي الإجابة'}\nالإجابة: ${d.questions[i].options[x.correct]}\n${x.explanation}`;area.append(p)});area.querySelector('button').disabled=true;loadDashboard();if(area.id==='examArea'){const next=document.createElement('button');next.className='btn';next.style.marginTop='12px';next.textContent='ابدئي المستوى التالي';next.onclick=()=>{examLevel++;updateExamLevel();makeExam()};area.append(next)}}catch(e){alert(e.message)}}
 async function makePractice(){const b=$('practiceArea');try{const d=await makeQuizCommon($('practiceSubject').value,$('practiceLesson').value,$('practiceLevel').value,5,b);practiceQuiz=d}catch(e){b.textContent='تعذر إنشاء التدريب: '+e.message}}
 function updateExamLevel(){const labels=['الأول — تأسيس وقياس فهم','الثاني — تطبيق متوسط','الثالث — تطبيقات صعبة','الرابع — ربط أفكار وتفكير أعلى','الخامس — تحدي شامل'];$('examLevelNote').textContent='المستوى الحالي: '+(labels[Math.min(examLevel-1,4)]||'مراجعة متقدمة');$('makeExamBtn').textContent='ابدأ امتحان المستوى '+examLevel}
-async function makeExam(){const b=$('makeExamBtn');b.disabled=true;try{await makeQuizCommon($('examSubject').value,$('examLesson').value||'مراجعة عامة',$('examLevelNote').textContent,Number($('examCount').value),$('examArea'))}catch(e){$('examArea').textContent='تعذر إنشاء الامتحان: '+e.message}finally{b.disabled=false}}
-async function saveProfile(){try{await api('/api/profile',{name:$('studentName').value,target:$('studentTarget').value});$('sideStudent').textContent='أهلاً '+$('studentName').value;alert('تم حفظ البيانات.')}catch(e){alert(e.message)}}async function saveWelcome(){const n=$('welcomeName').value.trim();if(!n){alert('اكتبي الاسم.');return} $('studentName').value=n;await saveProfile();$('welcomeModal').classList.remove('show')}
-async function loadDashboard(){try{const d=await api('/api/dashboard');$('statAverage').textContent=d.average+'%';$('statExams').textContent=d.quiz_count;$('statChats').textContent=d.chats;if(d.profile){$('studentName').value=d.profile.student_name||'';$('studentTarget').value=d.profile.target||'تحسين الفهم والتحصيل';$('sideStudent').textContent=d.profile.student_name?'أهلاً '+d.profile.student_name:'أهلاً بالطالبة';if(!d.profile.student_name)$('welcomeModal').classList.add('show')}}catch(e){}}
-async function loadProgress(){try{const d=await api('/api/progress/detail');const total=d.mastery.reduce((a,x)=>a+x.total,0),correct=d.mastery.reduce((a,x)=>a+x.correct,0);$('pMastery').textContent=total?Math.round(correct*100/total)+'%':'0%';$('pLessons').textContent=d.lessons.length;$('pExams').textContent=d.attempts.length;$('masteryList').innerHTML='';if(!d.mastery.length)$('masteryList').textContent='ابدئي بحل امتحانات حتى يظهر مستواك.';d.mastery.forEach(x=>{const p=document.createElement('div');const pct=x.total?Math.round(x.correct*100/x.total):0;p.innerHTML='';const name=document.createElement('b');name.textContent=x.subject;name.style.fontSize='12px';const bar=document.createElement('div');bar.className='progressbar';const fill=document.createElement('i');fill.style.width=pct+'%';bar.append(fill);const label=document.createElement('small');label.className='muted';label.textContent=`${pct}% — ${x.correct} إجابة صحيحة من ${x.total}`;p.append(name,bar,label);$('masteryList').append(p)});$('recentList').innerHTML='';[...d.attempts.slice(0,8),...d.lessons.slice(0,5)].forEach(x=>{const p=document.createElement('div');p.className='listrow';p.textContent=x.title||x.lesson||'نشاط دراسي';$('recentList').append(p)});$('pAverage').textContent=total?Math.round(correct*100/total)+'%':'0%'}catch(e){}}
-async function checkStatus(){try{const d=await api('/api/status');$('connection').textContent=d.ai_ready?'● المدرس متصل':'● أضيفي مفتاح Gemini';$('connection').style.color=d.ai_ready?'var(--green)':'#ffc66e';$('systemInfo').textContent=`الإصدار ${d.version} — النموذج ${d.model} — ${d.ai_ready?'مفتاح الذكاء الاصطناعي مضبوط':'مفتاح الذكاء الاصطناعي غير مضبوط'}`;loadDashboard();loadBooks();loadProgress()}catch(e){$('connection').textContent='● السيرفر غير متصل'}}
+async function makeExam(){const b=$('makeExamBtn');b.disabled=true;$('examArea').dataset.submitted='0';try{await makeQuizCommon($('examSubject').value,$('examLesson').value||'مراجعة عامة','متدرج: 6 سهلة و8 متوسطة و6 صعبة',20,$('examArea'),true)}catch(e){vfStopExamTimer();$('examArea').textContent=e.message||'المستر مش قادر يجهّز الامتحان دلوقتي.'}finally{b.disabled=false}}
+async function saveProfile(){
+ const payload={name:$('studentName').value,target:$('studentTarget').value,
+ grade_id:$('profileGrade').value,school:$('profileSchool').value,
+ governorate:$('profileGovernorate').value,student_type:'student'};
+ try{await api('/api/profile',payload);$('sideStudent').textContent='أهلاً '+(payload.name||'بالطالب / الطالبة');alert('تم حفظ بياناتك.')}
+ catch(e){alert('تعذر حفظ البيانات دلوقتي.')}
+}
+async function loadDashboard(){try{const d=await api('/api/dashboard');$('statAverage').textContent=d.average+'%';$('statExams').textContent=d.quiz_count;$('statChats').textContent=d.chats;if(d.profile){$('studentName').value=d.profile.student_name||'';$('studentTarget').value=d.profile.target||'تحسين الفهم والتحصيل';$('sideStudent').textContent=d.profile.student_name?'أهلاً '+d.profile.student_name:'أهلاً بالطالب / الطالبة';}}catch(e){}}
+async function loadProgress(){try{const d=await api('/api/progress/detail');const total=d.mastery.reduce((a,x)=>a+x.total,0),correct=d.mastery.reduce((a,x)=>a+x.correct,0);$('pMastery').textContent=total?Math.round(correct*100/total)+'%':'0%';$('pLessons').textContent=d.lessons.length;$('pExams').textContent=d.attempts.length;$('masteryList').innerHTML='';if(!d.mastery.length)$('masteryList').textContent='ابدأ بحل امتحانات حتى يظهر مستواك.';d.mastery.forEach(x=>{const p=document.createElement('div');const pct=x.total?Math.round(x.correct*100/x.total):0;p.innerHTML='';const name=document.createElement('b');name.textContent=x.subject;name.style.fontSize='12px';const bar=document.createElement('div');bar.className='progressbar';const fill=document.createElement('i');fill.style.width=pct+'%';bar.append(fill);const label=document.createElement('small');label.className='muted';label.textContent=`${pct}% — ${x.correct} إجابة صحيحة من ${x.total}`;p.append(name,bar,label);$('masteryList').append(p)});$('recentList').innerHTML='';[...d.attempts.slice(0,8),...d.lessons.slice(0,5)].forEach(x=>{const p=document.createElement('div');p.className='listrow';p.textContent=x.title||x.lesson||'نشاط دراسي';$('recentList').append(p)});$('pAverage').textContent=total?Math.round(correct*100/total)+'%':'0%'}catch(e){}}
+async function checkStatus(){try{const d=await api('/api/status');$('connection').textContent=d.ai_ready?'● المدرس متصل':'● أضف مفتاح Gemini من الإعدادات';$('connection').style.color=d.ai_ready?'var(--green)':'#ffc66e';if($('apiKeyStatus'))$('apiKeyStatus').textContent=d.ai_ready?'مفتاح Gemini محفوظ والاتصال مهيأ.':'لم يتم إضافة مفتاح Gemini بعد.';loadDashboard();loadBooks();loadProgress()}catch(e){$('connection').textContent='● تعذر الاتصال بالتطبيق'}}
 function initRobot(){
  const host=$('robot3d');if(!host||!window.THREE)return;
  try{
@@ -1884,6 +2421,19 @@ const T=THREE,scene=new T.Scene(),camera=new T.PerspectiveCamera(32,1,.1,100);
   const teacher=new T.Group();scene.add(teacher);
   function mesh(parent,geo,material,pos,scale){const o=new T.Mesh(geo,material);o.position.set(...pos);if(scale)o.scale.set(...scale);parent.add(o);return o}
   function sphere(parent,material,pos,scale){return mesh(parent,new T.SphereGeometry(1,24,18),material,pos,scale)}
+  // A small teacher desk, a mug, and a colorful pencil case make the room feel lived-in.
+  const wood=mat(0x8b5534,.82),woodEdge=mat(0x59351f,.85),ceramic=mat(0xe7edf2,.24),coffee=mat(0x4d2a18,.35),pencilCaseMat=mat(0x263d70,.62);
+  const desk=new T.Group();desk.position.set(-4.05,0,-.15);room.add(desk);
+  mesh(desk,new T.BoxGeometry(1.65,.12,.86),wood,[0,.92,0]);
+  mesh(desk,new T.BoxGeometry(1.69,.045,.9),woodEdge,[0,.85,0]);
+  for(const x of [-.68,.68])for(const z of [-.31,.31])mesh(desk,new T.BoxGeometry(.09,.82,.09),woodEdge,[x,.42,z]);
+  const deskMug=new T.Group();desk.add(deskMug);deskMug.position.set(.39,1.02,.05);
+  mesh(deskMug,new T.CylinderGeometry(.105,.095,.20,24),ceramic,[0,.10,0]);
+  mesh(deskMug,new T.CylinderGeometry(.082,.082,.012,24),coffee,[0,.205,0]);
+  const mugHandle=mesh(deskMug,new T.TorusGeometry(.07,.018,8,20,Math.PI),ceramic,[.105,.12,0]);mugHandle.rotation.z=Math.PI/2;
+  const caseGroup=new T.Group();desk.add(caseGroup);caseGroup.position.set(-.34,1.02,.03);
+  mesh(caseGroup,new T.BoxGeometry(.48,.16,.30),pencilCaseMat,[0,.08,0]);
+  for(let i=0;i<5;i++){const colors=[0xf05f70,0x55c4ee,0xffc857,0x62d69d,0xb18cff];const pen=mesh(caseGroup,new T.CylinderGeometry(.018,.018,.34,8),mat(colors[i],.4,.12),[-.17+i*.085,.31,0]);pen.rotation.z=(i-2)*.09}
   const legs=[];
   for(const side of [-1,1]){
    const hip=new T.Group();hip.position.set(side*.22,1.0,0);teacher.add(hip);
@@ -1926,6 +2476,10 @@ const T=THREE,scene=new T.Scene(),camera=new T.PerspectiveCamera(32,1,.1,100);
    return {shoulder,elbow};
   }
   const rightArm=makeArm(1,true),leftArm=makeArm(-1,false);
+  const handMug=new T.Group();leftArm.elbow.add(handMug);handMug.position.set(0,-.66,.18);handMug.visible=false;
+  mesh(handMug,new T.CylinderGeometry(.10,.09,.18,20),ceramic,[0,.08,0]);
+  mesh(handMug,new T.CylinderGeometry(.078,.078,.01,20),coffee,[0,.175,0]);
+  const handHandle=mesh(handMug,new T.TorusGeometry(.065,.016,8,18,Math.PI),ceramic,[.095,.095,0]);handHandle.rotation.z=Math.PI/2;
   teacher.scale.setScalar(.92);
 let halfWidth=1;
 let teacherBaseX=0;
@@ -1963,9 +2517,16 @@ function frame(now=performance.now()){
   const mode=window.__voltageTeacherMode||'idle';
   const writing=mode==='writing';
   const talking=mode==='explaining';
-  const walking=mode==='moving_to_board'||mode==='returning';
+  const entering=mode==='entering';
+  const drinking=mode==='drinking';
+  const coughing=mode==='coughing';
+  const placing=mode==='placing_items';
+  const walking=mode==='moving_to_board'||mode==='returning'||entering||placing;
   const approaching=mode==='moving_to_board';
   const returning=mode==='returning';
+  if(handMug)handMug.visible=drinking;
+  if(deskMug)deskMug.visible=!!window.__voltageDeskItemsVisible&&!drinking;
+  if(caseGroup)caseGroup.visible=!!window.__voltageDeskItemsVisible;
 
   const penProgress=Math.max(0,Math.min(1,
     Number(window.__voltagePenProgress||0)
@@ -1980,10 +2541,12 @@ function frame(now=performance.now()){
   // انتقال حقيقي وناعم بين مكان الوقوف ومكان الكتابة
   // Keep the teacher inside the left reserved lane; the board starts at 19%.
   // The small speaking sway never crosses into the writing area.
+  const arrival=Math.max(0,Math.min(1,Number(window.__voltageTeacherArrival||0)));
   const targetScreenX =
     writing ? .295+(penProgress-.5)*.012 :
     approaching ? .295 :
     returning ? .095 :
+    entering ? -.10+(arrival*.195) :
     talking ? .105+Math.sin(t*.78)*.018+Math.sin(t*1.65)*.005 :
     .095+Math.sin(t*.45)*.008;
 
@@ -2014,8 +2577,8 @@ teacher.position.x+=(targetX-teacher.position.x)*blend;
 
   headGroup.rotation.y+=(headTurn-headGroup.rotation.y)*blend;
 
-  const headNod=writing?-.045:
-    talking?Math.sin(t*3.4)*.05:Math.sin(t*1.2)*.012;
+  const headNod=coughing?-.16:writing?-.045:
+    talking?Math.sin(t*2.2)*.035:Math.sin(t*1.1)*.012;
 
   headGroup.rotation.x+=(headNod-headGroup.rotation.x)*blend;
 
@@ -2083,7 +2646,7 @@ teacher.position.x+=(targetX-teacher.position.x)*blend;
   ease(rightArm.elbow,'x',elbowX,9);
 
   // الذراع اليسرى: إيماءات الشرح والمشي
-  const leftZ=talking
+  const leftZ=drinking ? -1.06 : coughing ? -.62 : talking
     ? -.22+Math.sin(t*3.1)*.29
     : walking
       ? -.08+Math.sin(t*7+Math.PI)*.14
@@ -2091,8 +2654,8 @@ teacher.position.x+=(targetX-teacher.position.x)*blend;
         ? -.10+Math.sin(t*2)*.025
         : -.12+Math.sin(t*.8)*.025;
 
-  const leftX=talking?-.10:0;
-  const leftElbow=talking
+  const leftX=(talking||drinking||coughing)?-.10:0;
+  const leftElbow=drinking ? -.72 : coughing ? -.45 : talking
     ? -.20+Math.sin(t*2.5)*.10
     : walking?-.13:-.08;
 
@@ -2112,11 +2675,12 @@ async function runPrepCountdown(){
  const overlay=$('prepOverlay');if(!overlay)return;
  overlay.classList.remove('hide');
  const status=$('prepStatus');const count=$('prepCountdown');
- const messages=['بنرتّب الشرح على السبورة...','بنراجع ترتيب الأمثلة...','بنجهّز أسئلة الفهم...','ثواني ونبدأ يا بطلة...','الفصل جاهز!'];
+ const messages=['بنرتّب الشرح على السبورة...','بنراجع ترتيب الأمثلة...','بنجهّز أسئلة الفهم...','ثواني ونبدأ...','الفصل جاهز!'];
  for(let n=5;n>=1;n--){count.textContent=n;status.textContent=messages[5-n]||messages[4];await new Promise(r=>setTimeout(r,700))}
  overlay.classList.add('hide');
 }
 
+let voltageLiveClock=null,voltageLiveStart=0;
 async function enterImmersiveClass(){
     const scene = $('teachingScene');
     if (!scene) return;
@@ -2134,6 +2698,7 @@ async function enterImmersiveClass(){
 }
 
 function exitImmersiveClass(){
+    clearInterval(voltageLiveClock);
     $('teachingScene')?.classList.remove('immersive');
     document.body.classList.remove('class-immersive');
 
@@ -2146,6 +2711,127 @@ function exitImmersiveClass(){
     setTimeout(() => window.dispatchEvent(new Event('resize')), 350);
 }
 
+
+// VOLTAGE EDU AI 4.0 — grade-first learning flow
+let selectedGrade='s3', selectedSubject='physics', curriculumData=null;
+const gradeGroups=[
+ {title:'المرحلة الابتدائية',ids:['p1','p2','p3','p4','p5','p6']},
+ {title:'المرحلة الإعدادية',ids:['m1','m2','m3']},
+ {title:'المرحلة الثانوية',ids:['s1','s2','s3']}
+];
+const gradeNames={p1:'أولى ابتدائي',p2:'تانية ابتدائي',p3:'تالتة ابتدائي',p4:'رابعة ابتدائي',p5:'خامسة ابتدائي',p6:'سادسة ابتدائي',m1:'أولى إعدادي',m2:'تانية إعدادي',m3:'تالتة إعدادي',s1:'أولى ثانوي',s2:'تانية ثانوي',s3:'تالتة ثانوي'};
+async function initGradeHub(){
+ const host=$('gradeGrid'); if(!host)return; host.innerHTML='';
+ gradeGroups.forEach(group=>{
+  const wrap=document.createElement('div');wrap.className='v4-grade-group';
+  const title=document.createElement('h4');title.textContent=group.title;wrap.appendChild(title);
+  const grid=document.createElement('div');grid.className='v4-grade-cards';
+  group.ids.forEach(id=>{
+   const b=document.createElement('button');b.className='v4-grade-card';b.innerHTML='<span>'+id.toUpperCase()+'</span><b>'+gradeNames[id]+'</b><small>اختار السنة ←</small>';
+   b.addEventListener('click',()=>chooseGrade(id));grid.appendChild(b);
+  });
+  wrap.appendChild(grid);host.appendChild(wrap);
+ });
+ const pg=$('profileGrade');if(pg){pg.innerHTML='';Object.entries(gradeNames).forEach(([id,name])=>{const o=document.createElement('option');o.value=id;o.textContent=name;pg.appendChild(o)});pg.addEventListener('change',()=>{selectedGrade=pg.value})}
+}
+async function loadLessonOutline(pdfId){
+ const select=$('lessonOutline');if(!select)return;
+ select.innerHTML='<option value="">جاري قراءة فهرس الكتاب...</option>';
+ if(!pdfId){select.innerHTML='<option value="">ارفع كتاب المنهج لعرض الفهرس</option>';return}
+ try{
+  const d=await api('/api/pdf/outline/'+encodeURIComponent(pdfId));
+  select.innerHTML='<option value="">اختار درساً من الفهرس</option>';
+  (d.items||[]).forEach(title=>{const o=document.createElement('option');o.value=title;o.textContent=title;select.appendChild(o)});
+  if(!(d.items||[]).length){const o=document.createElement('option');o.value='';o.textContent='لم نقدر نحدد العناوين تلقائياً — اكتب اسم الدرس';select.appendChild(o)}
+  select.onchange=()=>{if(select.value)$('homeLesson').value=select.value};
+  $('curriculumNotice').textContent=d.note||'تم تحميل فهرس الكتاب.';
+ }catch(e){select.innerHTML='<option value="">تعذر استخراج الفهرس من الكتاب</option>'}
+}
+async function chooseGrade(id){
+ selectedGrade=id;
+ try{curriculumData=await api('/api/curriculum?grade='+encodeURIComponent(id));}catch(e){showStudentNotice('تعذر تحميل المواد دلوقتي. جرّب تاني.');return}
+ $('chosenGradeTitle').textContent=gradeNames[id]+' — اختار المادة';
+ $('gradeGrid').classList.add('hide');$('subjectStage').classList.remove('hide');$('lessonStage').classList.add('hide');
+ const host=$('subjectGrid');host.innerHTML='';
+ (curriculumData.subjects||[]).forEach((s,i)=>{
+  const b=document.createElement('button');b.className='v4-subject-card';b.innerHTML='<span>'+String(i+1).padStart(2,'0')+'</span><b></b><small>فتح المادة ←</small>';b.querySelector('b').textContent=s.name;
+  b.addEventListener('click',()=>chooseSubject(s));host.appendChild(b);
+ });
+ ['practiceSubject','examSubject','classSubject'].forEach(id=>{
+  const el=$(id);if(!el)return;const old=el.value;el.innerHTML='';
+  (curriculumData.subjects||[]).forEach(s=>{const o=document.createElement('option');o.value=s.id;o.textContent=s.name;el.appendChild(o)});
+  if((curriculumData.subjects||[]).some(s=>s.id===old))el.value=old;
+ });
+}
+function showGradeStage(){$('subjectStage').classList.add('hide');$('lessonStage').classList.add('hide');$('gradeGrid').classList.remove('hide')}
+function showSubjectStage(){$('lessonStage').classList.add('hide');$('subjectStage').classList.remove('hide')}
+function chooseSubject(s){
+ selectedSubject=s.id;
+ $('chosenSubjectTitle').textContent=s.name+' — '+gradeNames[selectedGrade];
+ $('subjectStage').classList.add('hide');$('lessonStage').classList.remove('hide');
+ $('classSubject').value=s.id;
+ $('curriculumNotice').textContent=curriculumData.notice+' الكتاب اختياري لو عايز المستر يشرح سؤالًا منه.';
+}
+function showStudentNotice(message){
+ const host=$('studentNotice');if(host){host.textContent=message;host.classList.remove('hide');}
+}
+async function saveGeminiKey(){
+ const key=$('geminiKeyInput').value.trim();
+ if(!key){$('apiKeyStatus').textContent='اكتب المفتاح الأول.';return}
+ if(!window.VoltageAndroid||!VoltageAndroid.saveGeminiApiKey){$('apiKeyStatus').textContent='إدارة المفتاح متاحة داخل تطبيق Android فقط.';return}
+ try{VoltageAndroid.saveGeminiApiKey(key);$('geminiKeyInput').value='';$('apiKeyStatus').textContent='تم حفظ المفتاح في مساحة التطبيق الخاصة.';checkStatus()}
+ catch(e){$('apiKeyStatus').textContent='تعذر حفظ المفتاح. حاول مرة تانية.'}
+}
+function enableNotifications(){
+ if(window.VoltageAndroid&&VoltageAndroid.requestNotifications){VoltageAndroid.requestNotifications();$('reminderStatus').textContent='طلبنا إذن الإشعارات من Android. اختار سماح لو حابب التذكيرات.'}
+ else $('reminderStatus').textContent='الإشعارات الأصلية متاحة داخل تطبيق Android فقط.';
+}
+function saveDailyReminder(){
+ const raw=$('dailyReminderTime')?.value||'18:00';const parts=raw.split(':').map(Number);
+ if(parts.length!==2||parts.some(x=>!Number.isInteger(x))){$('reminderStatus').textContent='اختار وقت صحيح.';return}
+ if(!window.VoltageAndroid||!VoltageAndroid.scheduleDailyReminder){$('reminderStatus').textContent='التذكير اليومي متاح داخل تطبيق Android.';return}
+ VoltageAndroid.scheduleDailyReminder(parts[0],parts[1]);$('reminderStatus').textContent='لو سمحت بالإشعارات، هيوصلك تذكير واحد يوميًا في الموعد ده. ولو حضرت حصة النهارده مش هيجيلك تذكير اليوم.';
+}
+function cancelDailyReminder(){if(window.VoltageAndroid&&VoltageAndroid.cancelDailyReminder){VoltageAndroid.cancelDailyReminder();$('reminderStatus').textContent='تم إيقاف التذكيرات اليومية.'}}
+function scheduleLessonReminder(){
+ const raw=$('lessonReminderAt')?.value;const msg=$('lessonReminderText')?.value||'المستر مستنيك، لما تكون جاهز فيه حصة قصيرة مستنياك.';
+ if(!raw){$('reminderStatus').textContent='اختار موعد التذكير الأول.';return}
+ const when=new Date(raw).getTime();
+ if(!Number.isFinite(when)||when<=Date.now()){$('reminderStatus').textContent='اختار موعداً في المستقبل.';return}
+ if(!window.VoltageAndroid||!VoltageAndroid.scheduleReminder){$('reminderStatus').textContent='جدولة التذكيرات متاحة داخل تطبيق Android.';return}
+ VoltageAndroid.scheduleReminder(when,'المستر مستنيك',msg);$('reminderStatus').textContent='تم حفظ التذكير لمرة واحدة.';
+}
+function checkNativeVoice(){if(window.VoltageAndroid&&VoltageAndroid.getSpeechStatus){$('speechStatus').textContent=VoltageAndroid.getSpeechStatus()}else $('speechStatus').textContent='الصوت الأصلي متاح داخل تطبيق Android.'}
+function loadNativeVoices(){try{if(!window.VoltageAndroid||!VoltageAndroid.getArabicVoicesJson)throw Error('افتح التطبيق على Android لعرض الأصوات.');const voices=JSON.parse(VoltageAndroid.getArabicVoicesJson()||'[]');const select=$('nativeVoiceSelect');select.innerHTML='';voices.forEach(v=>{const o=document.createElement('option');o.value=v.name;o.textContent=v.name+' — '+v.locale;select.appendChild(o)});if(!voices.length){const o=document.createElement('option');o.textContent='لا توجد أصوات عربية مثبتة';select.appendChild(o)}checkNativeVoice()}catch(e){$('speechStatus').textContent=e.message}}
+function applyNativeVoice(){const name=$('nativeVoiceSelect')?.value;if(!name||!window.VoltageAndroid||!VoltageAndroid.selectSpeechVoice){$('speechStatus').textContent='اختار صوتًا متاحًا أولاً.';return}VoltageAndroid.selectSpeechVoice(name);setTimeout(checkNativeVoice,250)}
+function testNativeVoice(){say('أهلاً بيك في حصة جديدة. يلا نفهم الدرس خطوة خطوة، ولو عندك سؤال اسألني في أي وقت.');checkNativeVoice()}
+let availableUpdate=null;
+function saveUpdateManifestUrl(){const url=$('updateManifestUrl')?.value.trim()||'';if(url&&!url.startsWith('https://')){$('updateStatus').textContent='رابط التحديث لازم يبدأ بـ HTTPS.';return}if(!window.VoltageAndroid||!VoltageAndroid.saveUpdateManifestUrl){$('updateStatus').textContent='حفظ قناة التحديثات متاح داخل تطبيق Android.';return}VoltageAndroid.saveUpdateManifestUrl(url);$('updateStatus').textContent=url?'تم حفظ رابط قناة التحديثات على الجهاز.':'تم مسح رابط قناة التحديثات.'}
+async function checkForUpdates(){
+ const s=$('updateStatus'),b=$('downloadUpdateBtn');if(b)b.classList.add('hide');s.textContent='بنفحص قناة التحديثات...';
+ try{const d=await api('/api/update/check');if(!d.configured){s.textContent=d.message||'قناة التحديثات غير متصلة بعد.';return d}
+ if(!d.update_available){s.textContent='مفيش تحديث جديد — أنت على أحدث إصدار ('+d.current_version+').';return d}
+ availableUpdate=d;s.textContent='فيه إصدار جديد '+d.version+' — الحجم '+(d.size_bytes/1024/1024).toFixed(1)+' MB';$('updateNotes').textContent=d.notes||'';if(b)b.classList.remove('hide');return d;
+ }catch(e){s.textContent=e.message||'مش قادرين نفحص التحديث دلوقتي؛ نقدر نكمل استخدام التطبيق.';return {configured:false,update_available:false,error:true}}
+}
+function downloadAvailableUpdate(){if(!availableUpdate||!window.VoltageAndroid||!VoltageAndroid.downloadAndInstall){$('updateStatus').textContent='تثبيت التحديث متاح داخل تطبيق Android.';return} $('downloadUpdateBtn').disabled=true;$('updateStatus').textContent='بننزّل التحديث ونتحقق من سلامته...';VoltageAndroid.downloadAndInstall(availableUpdate.apk_url,availableUpdate.sha256,availableUpdate.size_bytes)}
+window.onVoltageUpdateProgress=(percent,message)=>{if($('updateProgressFill'))$('updateProgressFill').style.width=Math.max(0,Math.min(100,percent))+'%';if($('updateStatus'))$('updateStatus').textContent=message||('جاري التنزيل '+percent+'%')};
+window.onVoltageUpdateFinished=(ok,message)=>{if($('downloadUpdateBtn'))$('downloadUpdateBtn').disabled=false;if($('updateStatus'))$('updateStatus').textContent=message|| (ok?'اكتمل التنزيل.':'تعذر تنزيل التحديث.')};
+function notifyStudent(title,message){
+ try{if(window.VoltageAndroid&&VoltageAndroid.showNotification)VoltageAndroid.showNotification(title,message)}catch(e){}
+}
+async function loadProfileIntoSettings(){
+ try{
+  const d=await api('/api/dashboard');const p=d.profile||{};
+  if($('studentName'))$('studentName').value=p.student_name||'';
+  if($('studentTarget'))$('studentTarget').value=p.target||'تحسين الفهم والتحصيل';
+  if($('profileGrade'))$('profileGrade').value=p.grade_id||'s3';selectedGrade=p.grade_id||'s3';
+  if($('profileSchool'))$('profileSchool').value=p.school_name||'';
+  if($('profileGovernorate'))$('profileGovernorate').value=p.governorate||'';
+ }catch(e){}
+}
+
+initGradeHub();loadProfileIntoSettings();$('homePdf')?.addEventListener('change',e=>loadLessonOutline(e.target.value));
 updateExamLevel();checkStatus();setTimeout(initRobot,250);
 
 /* VOLTAGE EDU AI 3 — REAL LESSON PREPARATION MONITOR */
@@ -2234,7 +2920,7 @@ updateExamLevel();checkStatus();setTimeout(initRobot,250);
       <div class="vpm-time" id="vpmTime">00:00</div>
       <div class="vpm-track"><span></span></div>
       <div class="vpm-note" id="vpmNote">
-        الوقت المعروض هو وقت الانتظار الفعلي، وليس موعدًا تقديريًا لانتهاء التحضير.
+        جاري تجهيز الفصل. هنوضح لك الحالة لو حصل أي تأخير.
       </div>
       <div class="vpm-error" id="vpmError"></div>
       <button class="vpm-close" id="vpmClose">إغلاق</button>
@@ -2252,7 +2938,7 @@ updateExamLevel();checkStatus();setTimeout(initRobot,250);
     $("vpmTime").textContent = "00:00";
     $("vpmStatus").textContent = "بنجهّز الشرح والأمثلة والأسئلة...";
     $("vpmNote").textContent =
-      "التحضير شغال. الوقت بيتحسب من بداية إرسال الطلب.";
+      "بنجهّز الحصة، والوقت هنا لعرض مدة الانتظار فقط.";
     $("vpmError").style.display = "none";
     $("vpmClose").style.display = "none";
     $("vpmSpinner").style.display = "block";
@@ -2285,9 +2971,9 @@ updateExamLevel();checkStatus();setTimeout(initRobot,250);
   function showError(message) {
     clearInterval(timer);
     $("vpmSpinner").style.display = "none";
-    $("vpmStatus").textContent = "حصلت مشكلة أثناء تجهيز الحصة";
+    $("vpmStatus").textContent = "المستر هيأجل الحصة مؤقتاً";
     $("vpmError").textContent =
-      message || "تعذر إكمال الطلب. راجعي اتصال الإنترنت والسيرفر.";
+      message || "المستر واجه مشكلة فنية. بياناتك محفوظة، وهنبلغك لما يكون جاهز.";
     $("vpmError").style.display = "block";
     $("vpmClose").style.display = "inline-block";
   }
@@ -2314,7 +3000,8 @@ updateExamLevel();checkStatus();setTimeout(initRobot,250);
       const response = await originalFetch(input, init);
 
       if (!response.ok) {
-        showError("السيرفر رجّع خطأ رقم " + response.status);
+        const errorData = await response.clone().json().catch(() => ({}));
+        showError(errorData.user_message || errorData.error || "المستر مش قادر يكمل التحضير دلوقتي. جرب تاني بعد شوية.");
         return response;
       }
 
@@ -2325,8 +3012,7 @@ updateExamLevel();checkStatus();setTimeout(initRobot,250);
       showError(
         error && error.name === "AbortError"
           ? "تم إلغاء طلب التحضير."
-          : "فشل الاتصال بالسيرفر: " +
-            (error?.message || "خطأ غير معروف")
+          : "الاتصال اتأخر. اتأكد من الإنترنت وجرب تاني بعد شوية."
       );
       throw error;
     }
@@ -2334,6 +3020,224 @@ updateExamLevel();checkStatus();setTimeout(initRobot,250);
 
   console.log("VOLTAGE preparation monitor installed");
 })();
+
+
+/* VOLTAGE EDU AI 4.2 — zigzag curriculum flow + onboarding */
+const vfState={step:'stage',stage:'',grade:'',term:'',subject:null,mode:'',lesson:'',outline:[],tutorialIndex:0,voicePending:false,prepTimer:null,prepStarted:0,videoTimer:null,videoElapsed:0};
+const vfStages=[{id:'primary',name:'المرحلة الابتدائية',sub:'اكتشف واتعلم كل يوم',art:'primary'},{id:'prep',name:'المرحلة الإعدادية',sub:'خطوة جديدة نحو التفوق',art:'prep'},{id:'secondary',name:'المرحلة الثانوية',sub:'جهّز نفسك للمستقبل',art:'secondary'}];
+const vfGradeMap={primary:['p1','p2','p3','p4','p5','p6'],prep:['m1','m2','m3'],secondary:['s1','s2','s3']};
+const vfGradeTitles={p1:'الأول الابتدائي',p2:'الثاني الابتدائي',p3:'الثالث الابتدائي',p4:'الرابع الابتدائي',p5:'الخامس الابتدائي',p6:'السادس الابتدائي',m1:'الأول الإعدادي',m2:'الثاني الإعدادي',m3:'الثالث الإعدادي',s1:'الأول الثانوي',s2:'الثاني الثانوي',s3:'الثالث الثانوي'};
+const vfSubjectArt={arabic:'📚',english:'🔤',math:'📐',pure_math:'📐',applied_math:'📊',discover:'🌈',science:'🧪',physics:'⚛️',chemistry:'🧫',biology:'🧬',geology:'🌋',social:'🏛️',history:'🏺',geography:'🌍',ict:'💻',religion:'🌙',philosophy:'💡',psychology:'🧠',second_language:'🗣️',national:'🏛️'};
+function vfSvg(kind,label=''){const colors={primary:['#ffd166','#ff8b78'],prep:['#5eead4','#2786bc'],secondary:['#a78bfa','#4264bc'],term1:['#60c8ff','#3b4eaa'],term2:['#ff9b78','#8a4c9e'],arabic:['#f6bd60','#c45c63'],english:['#7bdff2','#3974ad'],math:['#a78bfa','#4f58b8'],science:['#7be0ba','#287e8d'],history:['#e6ae68','#9c5548'],physics:['#71d9f4','#3651a5'],chemistry:['#62dfb2','#287b8b'],biology:['#86d99b','#347c58'],geology:['#f1a86b','#9b4f3c'],geography:['#69c9d7','#28768c'],social:['#e6ae68','#9c5548'],ict:['#6fc7ff','#3b54a4'],religion:['#b49aff','#57449b'],english:['#7bdff2','#3974ad'],arabic:['#f6bd60','#c45c63'],pure_math:['#a78bfa','#4f58b8'],applied_math:['#91a7ff','#4357a0'],discover:['#ffd166','#ff8b78'],philosophy:['#d3a0ff','#59438f'],psychology:['#78d6c6','#356b8a'],default:['#60c8ff','#514aa5']};const c=colors[kind]||colors.default;let drawing='';if(kind==='primary')drawing='<path d="M30 116V70l50-35 50 35v46" fill="#fff" opacity=".22"/><path d="M47 116V78h66v38" fill="#fff" opacity=".55"/><path d="M68 116V91h24v25" fill="#6b4c93"/><circle cx="112" cy="28" r="14" fill="#ffe28a"/><path d="M15 120h130" stroke="#fff" stroke-width="5" stroke-linecap="round"/>';else if(kind==='prep')drawing='<path d="M24 111 88 22l64 89" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><path d="M48 111V75h80v36" fill="#fff" opacity=".32"/><path d="M72 111V84h32v27" fill="#152c58"/><circle cx="88" cy="22" r="13" fill="#ffe28a"/>';else if(kind==='secondary')drawing='<path d="M88 18 143 48v58l-55 27-55-27V48z" fill="#fff" opacity=".25"/><path d="M55 91 78 67l18 15 28-36" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="88" cy="27" r="8" fill="#ffe28a"/>';else if(kind==='term1'||kind==='term2')drawing='<rect x="42" y="32" width="92" height="85" rx="13" fill="#fff" opacity=".8"/><path d="M42 53h92" stroke="#4b4a8c" stroke-width="8"/><path d="M63 23v22M112 23v22" stroke="#fff" stroke-width="8" stroke-linecap="round"/><path d="M61 73h15m14 0h15m14 0h7M61 91h15m14 0h15" stroke="#5268a4" stroke-width="7" stroke-linecap="round"/>';else if(['arabic','english'].includes(kind))drawing='<path d="M42 39q23-12 46 0v76q-23-12-46 0zM88 39q23-12 46 0v76q-23-12-46 0z" fill="#fff" opacity=".82"/><path d="M55 58h22m-22 15h22m23-15h22m-22 15h22" stroke="#5268a4" stroke-width="6" stroke-linecap="round"/><circle cx="88" cy="25" r="9" fill="#ffe28a"/>';else if(['math','pure_math','applied_math'].includes(kind))drawing='<path d="M40 105 128 35M40 105h98" stroke="#fff" stroke-width="7" stroke-linecap="round"/><path d="M58 91 88 43l29 48z" fill="#fff" opacity=".34"/><circle cx="88" cy="76" r="13" fill="#ffe28a"/>';else if(['science','chemistry','biology','physics'].includes(kind))drawing='<path d="M72 27h32M80 27v34L49 111q-6 10 8 10h62q14 0 8-12L96 61V27" fill="#fff" opacity=".75" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><path d="M62 96h52" stroke="#ffe28a" stroke-width="8" stroke-linecap="round"/><circle cx="88" cy="83" r="7" fill="#4b5db1"/>';else if(['history','social','geography'].includes(kind))drawing='<path d="M34 58 88 28l54 30zM43 111h90M51 65v41m24-41v41m26-41v41m24-41v41" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M88 28v-13" stroke="#ffe28a" stroke-width="7"/>';else drawing='<circle cx="88" cy="69" r="47" fill="#fff" opacity=".2"/><path d="M88 24 102 55 136 59 111 82 117 116 88 99 59 116 65 82 40 59 74 55z" fill="#fff" opacity=".8"/><circle cx="88" cy="69" r="13" fill="#ffe28a"/>';
+const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 176 140"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${c[0]}"/><stop offset="1" stop-color="${c[1]}"/></linearGradient></defs><rect width="176" height="140" rx="22" fill="url(#g)"/><circle cx="18" cy="18" r="22" fill="#fff" opacity=".12"/><circle cx="158" cy="124" r="32" fill="#fff" opacity=".1"/>${drawing}</svg>`;return 'data:image/svg+xml;charset=UTF-8,'+encodeURIComponent(svg)}
+function vfCard(title,sub,art,fn,extra=''){const b=document.createElement('button');b.type='button';b.className='vf-node'+(extra?' '+extra:'');b.innerHTML=`<img alt="" src="${vfSvg(art,title)}"><span class="vf-art-emoji">${vfSubjectArt[art]||''}</span><b></b><small></small>`;b.querySelector('b').textContent=title;b.querySelector('small').textContent=sub||'اختار';b.addEventListener('click',fn);return b}
+function vfSet(step,title,nodes,note=''){vfState.step=step;$('vfTitle').textContent=title;$('vfContent').className='vf-zigzag';$('vfContent').innerHTML='';nodes.forEach(n=>$('vfContent').appendChild(n));$('vfBack').classList.toggle('hide',step==='stage');$('vfNote').textContent=note;const order=['stage','grade','term','subject','mode','unit','lesson'];const labels=['المرحلة','السنة','الترم','المادة','نوع التعلم','الوحدة','الدرس'];$('vfPath').innerHTML=labels.map((x,i)=>`<span class="${order.indexOf(step)>=i?'on':''}">${x}</span>`).join('')}
+function vfBack(){
+ const step=vfState.step;
+ if(step==='grade')vfShowStages();
+ else if(step==='term')vfShowGrades();
+ else if(step==='subject')vfShowTerms();
+ else if(step==='mode')vfShowSubjects();
+ else if(step==='unit')vfShowModes();
+ else if(step==='lesson')vfShowUnits();
+}
+function vfShowTerms(){
+ const termOne=vfCard('الترم الأول','الفصل الدراسي الأول • متاح الآن','term1',()=>{vfState.term='1';vfShowSubjects()});
+ const termTwo=vfCard('الترم الثاني','الترم التاني لم ينزل رسميًا حتى الآن','term2',()=>vfToast('الترم التاني لم ينزل رسميًا حتى الآن'),'vf-locked');
+ termTwo.setAttribute('aria-disabled','true');
+ vfSet('term','اختار الترم الدراسي',[termOne,termTwo],'الترم الثاني مقفول لحد ما ينزل رسميًا من الوزارة.');
+}
+async function vfShowSubjects(){
+ let data;try{data=await api('/api/curriculum?grade='+encodeURIComponent(vfState.grade))}catch(e){vfToast('المواد واخدة استراحة صغيرة. حاول تاني.');return}
+ curriculumData=data;
+ const nodes=(data.subjects||[]).map(sub=>vfCard(sub.name,'افتح المادة',sub.id,()=>{vfState.subject=sub;selectedSubject=sub.id;vfShowModes()}));
+ vfSet('subject','اختار المادة',nodes,'المواد المعروضة حسب الصف المختار.');
+ ['practiceSubject','examSubject','classSubject'].forEach(id=>{const el=$(id);if(!el)return;el.innerHTML='';(data.subjects||[]).forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.name;el.appendChild(o)})});
+}
+function vfShowModes(){
+ const sub=vfState.subject;vfSet('mode',(sub?.name||'المادة')+' — عايز تعمل إيه؟',[],'اختار التجربة التعليمية. وتقدر كمان تبدأ الشرح أو الامتحان من بطاقة أي درس.');
+ $('vfContent').className='vf-mode-grid';
+ const modes=[['🎬','الشرح','حصة مباشرة مع المستر والسبورة','explain'],['📝','امتحان','20 سؤالًا بمستويات متدرجة','exam'],['🧠','تدريب','أسئلة قصيرة على الدرس','practice'],['📘','فهم أسئلة الكتاب','ارفع كتاب PDF والمستر يفهم السؤال','solve'],['📖','قاموس اللغويات','معاني الكلمات والأمثلة','dictionary']];
+ modes.forEach(([icon,title,desc,id])=>{const b=document.createElement('button');b.className='vf-mode';b.innerHTML=`<span class="emoji">${icon}</span><b>${title}</b><small>${desc}</small>`;b.onclick=()=>vfChooseMode(id);$('vfContent').appendChild(b)});
+}
+async function vfChooseMode(mode){
+ vfState.mode=mode;const sub=vfState.subject;
+ if(mode==='dictionary'){go('dictionary');return}
+ if(mode==='solve'){
+  await loadBooks();const sel=$('vfSolveBook');sel.innerHTML='<option value="">اختار كتاب PDF</option>';
+  books.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.filename;sel.appendChild(o)});
+  $('vfSolveGate').classList.add('show');return;
+ }
+ if(mode==='exam'||mode==='practice'||mode==='explain'){await vfShowUnits();return;}
+}
+function vfBuildUnits(items){
+ const units=[];let active=null;
+ const isUnit=/^(الوحدة|وحدة|الفصل|الباب|unit|chapter)\b/i;
+ const isLesson=/^(الدرس|درس|lesson)\b/i;
+ const flush=()=>{if(active){if(!active.lessons.length)active.lessons=[active.title];units.push(active)}active=null};
+ (items||[]).forEach((raw)=>{
+  const title=String(raw||'').trim();if(!title)return;
+  if(isUnit.test(title)){flush();active={title,lessons:[],official:true};}
+  else if(isLesson.test(title)){if(!active)active={title:'الدروس',lessons:[],official:false};active.lessons.push(title);}
+  else {if(!active)active={title:'الدروس',lessons:[],official:false};active.lessons.push(title);}
+ });
+ flush();
+ if(units.length===1&&!units[0].official&&units[0].lessons.length>3){
+  const all=units[0].lessons;return Array.from({length:Math.ceil(all.length/3)},(_,i)=>({title:`مجموعة الدروس ${i*3+1}–${Math.min((i+1)*3,all.length)}`,lessons:all.slice(i*3,i*3+3),official:false}));
+ }
+ if(units.length>1){units.forEach((u,i)=>{if(u.lessons.length>3&&!u.official){const all=u.lessons;u.lessons=all;}});}
+ return units;
+}
+async function vfGenerateLessonArt(items){
+ try{
+  const d=await api('/api/lesson-art/generate',{items:items.map((x,i)=>({subject:vfState.subject?.id||'default',title:x,index:i+1}))});
+  (d.items||[]).forEach((art,i)=>{const image=document.querySelector(`[data-vf-art-index="${i}"]`);if(image)image.src=art.url});
+ }catch(e){console.warn('lesson art skipped',e)}
+}
+async function vfShowUnits(){
+ await loadBooks();const pdfId=$('homePdf')?.value||'';
+ if(pdfId)await loadLessonOutline(pdfId);else await loadLessonOutline('');
+ vfState.outline=[...($('lessonOutline')?.options||[])].map(o=>o.value).filter(Boolean);
+ vfState.units=vfBuildUnits(vfState.outline);vfState.unitIndex=-1;
+ const nodes=vfState.units.map((unit,i)=>vfCard(unit.title,`${unit.lessons.length} درس • ${unit.official?'من عنوان الكتاب':'مجموعة مراجعة'}`,vfState.subject?.id||'default',()=>vfShowUnitLessons(i)));
+ vfSet('unit','قسم الوحدات — '+(vfState.subject?.name||''),nodes,'افتح الوحدة عشان تشوف الدروس بالترتيب. المجموعات التلقائية للمراجعة مش عناوين رسمية من الوزارة.');
+ if(!vfState.units.length){
+  const empty=document.createElement('div');empty.className='vf-empty';empty.style.gridColumn='1/-1';
+  empty.innerHTML='📚<br><b>لسه مفيش فهرس موثّق للمادة دي</b><br>ارفع كتاب PDF نصّي من مكتبة الكتب، وبعدها هنستخرج العناوين ونرتبها. مش هنخترع أسماء دروس.';
+  const upload=document.createElement('button');upload.className='btn';upload.textContent='افتح مكتبة الكتب';upload.onclick=()=>go('library');empty.appendChild(document.createElement('br'));empty.append(upload);
+  $('vfContent').appendChild(empty);
+ }
+ const row=document.createElement('div');row.className='vf-bookline';row.style.gridColumn='1/-1';
+ const label=document.createElement('span');label.textContent='الكتاب المستخدم:';
+ const book=document.createElement('select');book.innerHTML='<option value="">اختار كتاب PDF محفوظ</option>';
+ books.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.filename;book.appendChild(o)});book.value=pdfId;
+ book.onchange=async()=>{if(book.value){$('homePdf').value=book.value;await vfShowUnits()}};
+ row.append(label,book);$('vfContent').appendChild(row);
+}
+function vfLessonCard(title,index){
+ const card=document.createElement('article');card.className='vf-lesson-card';
+ const img=document.createElement('img');img.alt='رسم توضيحي للدرس '+title;img.dataset.vfArtIndex=String(index);img.src=vfSvg(vfState.subject?.id||'default',title);
+ const body=document.createElement('div');const heading=document.createElement('b');heading.textContent=title;
+ const sub=document.createElement('small');sub.textContent='اختار هتتعلم إزاي';
+ const actions=document.createElement('div');actions.className='vf-lesson-actions';
+ [['▶ شرح','explain'],['✎ حل أسئلة','practice'],['▣ امتحان','exam']].forEach(([label,mode])=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>vfRunLessonAction(title,mode);actions.appendChild(b)});
+ body.append(heading,sub,actions);card.append(img,body);return card;
+}
+async function vfShowUnitLessons(index){
+ const unit=vfState.units?.[index];if(!unit)return;vfState.unitIndex=index;
+ vfSet('lesson',unit.title,[],'كل درس له شرح، وأسئلة تدريب، وامتحان من 20 سؤالًا.');$('vfContent').className='vf-unit-grid';
+ const artItems=[];unit.lessons.forEach((title,i)=>{const globalIndex=i;const card=vfLessonCard(title,globalIndex);$('vfContent').appendChild(card);artItems.push(title);
+  if((i+1)%3===0){const review=document.createElement('div');review.className='vf-review-card';const text=document.createElement('div');const b=document.createElement('b');b.textContent=`مراجعة شاملة — الدروس ${i-1} إلى ${i+1}`;const sm=document.createElement('small');sm.textContent='مراجعة تربط الأفكار الثلاثة مع امتحان شامل.';text.append(b,sm);const action=document.createElement('button');action.textContent='امتحان شامل';action.onclick=()=>vfRunLessonAction(`مراجعة شاملة: ${unit.lessons.slice(i-2,i+1).join(' — ')}`,'exam');review.append(text,action);$('vfContent').appendChild(review)}
+ });
+ await vfGenerateLessonArt(artItems);
+}
+async function vfRunLessonAction(title,mode){
+ vfState.lesson=title;vfState.mode=mode;selectedSubject=vfState.subject.id;selectedGrade=vfState.grade;currentPdf=$('homePdf')?.value||'';
+ if(mode==='explain'){vfStartLesson(title);return}
+ if(mode==='practice'){
+  $('practiceSubject').value=selectedSubject;$('practiceLesson').value=title;$('practiceLevel').value='متوسط';
+  go('practice');await makePractice();return;
+ }
+ if(mode==='exam'){
+  $('examSubject').value=selectedSubject;$('examLesson').value=title;$('examCount').value='20';go('exams');
+  $('examArea').textContent='المستر بيجهز 20 سؤالًا: 6 سهلة و8 متوسطة و6 صعبة...';await makeExam();return;
+ }
+}
+async function vfStartLesson(title){vfState.lesson=title;$('homeLesson').value=title;$('classLesson').value=title;$('homePdf').value=$('homePdf').value||'';$('classPdf').value=$('homePdf').value;$('classSubject').value=vfState.subject.id;selectedSubject=vfState.subject.id;selectedGrade=vfState.grade;vfOpenVoice();}
+function vfOpenVoice(){const gate=$('vfVoiceGate'),select=$('vfVoiceSelect');select.innerHTML='';let voices=[];try{if(window.VoltageAndroid?.getArabicVoicesJson)voices=JSON.parse(VoltageAndroid.getArabicVoicesJson()||'[]')}catch(e){}if(!voices.length){select.innerHTML='<option value="">الصوت العربي الافتراضي للجهاز</option>'; $('vfVoiceNote').textContent='مفيش أصوات إضافية مثبتة؛ هنستخدم الصوت العربي الافتراضي.'}else{voices.forEach(v=>{const o=document.createElement('option');o.value=v.name;o.textContent=v.name+' — '+v.locale;select.appendChild(o)});$('vfVoiceNote').textContent='اختار صوتًا متاحًا على جهازك. الاختيارات مش بتثبت أصوات جديدة.'}gate.classList.add('show')}
+function vfCloseVoice(){$('vfVoiceGate').classList.remove('show')}
+function vfConfirmVoice(){
+ const name=$('vfVoiceSelect').value;if(name&&window.VoltageAndroid?.selectSpeechVoice)VoltageAndroid.selectSpeechVoice(name);
+ const styles={male_low:[0.78,0.90],male_clear:[0.90,0.96],female_warm:[1.12,0.94],female_bright:[1.22,1.02]};
+ const profile=styles[$('vfVoiceStyle')?.value||'male_clear']||styles.male_clear;
+ if(window.VoltageAndroid?.setSpeechStyle)VoltageAndroid.setSpeechStyle(profile[0],profile[1]);
+ vfCloseVoice();go('classroom');startLesson();
+}
+async function vfSolvePdf(){const pdf_id=$('vfSolveBook').value,question=$('vfSolveQuestion').value.trim();if(!pdf_id||!question){vfToast('اختار كتاب واكتب السؤال الأول.');return}const out=$('vfSolveResult');out.textContent='المستر بيقرأ السؤال وبيجهز خطوات الحل...';const started=Date.now();const timer=setInterval(()=>{out.textContent='المستر بيحلل السؤال... '+Math.floor((Date.now()-started)/1000)+' ثانية'},1000);try{const d=await api('/api/pdf/solve',{pdf_id,question,subject:vfState.subject?.id||selectedSubject});clearInterval(timer);out.textContent=[d.understanding||'',...(d.givens||[]).map(x=>'المعطيات: '+x),...(d.steps||[]).map(x=>(x.title||'')+'\n'+(x.work||'')),d.final_answer||'',d.source_note||''].filter(Boolean).join('\n\n')}catch(e){clearInterval(timer);out.textContent=e.message||'المستر اتلخبط في الصفحة دي، جرّب تاني.'}}
+
+function vfPlayClassSound(kind){
+  try{
+    const Ctx=window.AudioContext||window.webkitAudioContext;if(!Ctx)return;
+    const ctx=window.__vfAudioCtx||(window.__vfAudioCtx=new Ctx());
+    if(ctx.state==='suspended')ctx.resume();
+    const now=ctx.currentTime;
+    const gain=ctx.createGain();gain.connect(ctx.destination);
+    if(kind==='sip'){
+      const osc=ctx.createOscillator();osc.type='sine';osc.frequency.setValueAtTime(620,now);osc.frequency.exponentialRampToValueAtTime(420,now+.22);
+      gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.055,now+.035);gain.gain.exponentialRampToValueAtTime(.0001,now+.28);
+      osc.connect(gain);osc.start(now);osc.stop(now+.30);
+    }else{
+      const length=Math.floor(ctx.sampleRate*.22),buffer=ctx.createBuffer(1,length,ctx.sampleRate),data=buffer.getChannelData(0);
+      for(let i=0;i<length;i++){const fade=1-i/length;data[i]=(Math.random()*2-1)*fade*.45}
+      const src=ctx.createBufferSource();src.buffer=buffer;const filter=ctx.createBiquadFilter();filter.type='bandpass';filter.frequency.value=780;filter.Q.value=.8;
+      gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.10,now+.025);gain.gain.exponentialRampToValueAtTime(.0001,now+.23);
+      src.connect(filter);filter.connect(gain);src.start(now);src.stop(now+.24);
+    }
+  }catch(e){}
+}
+async function vfTeacherIntro(){
+  if(window.__vfTeacherIntroBusy)return;window.__vfTeacherIntroBusy=true;
+  try{
+    window.__voltageTeacherArrival=0;window.__voltageDeskItemsVisible=false;setTeacherMode('entering');
+    const started=performance.now();
+    while(performance.now()-started<1350){window.__voltageTeacherArrival=Math.min(1,(performance.now()-started)/1350);await waitMs(70)}
+    window.__voltageTeacherArrival=1;setTeacherMode('placing_items');await waitMs(250);window.__voltageDeskItemsVisible=true;await waitMs(300);
+    setTeacherMode('drinking');vfPlayClassSound('sip');await waitMs(900);
+    setTeacherMode('coughing');vfPlayClassSound('cough');await waitMs(260);
+    setTeacherMode('explaining');const studentName=String($('studentName')?.value||'').trim().slice(0,45);if(typeof say==='function')say(studentName?`أهلاً يا ${studentName}، عامل إيه؟ يلا نبدأ درسنا، ووعد مش هطوّل عليك.`:'أهلاً بيك، يلا نبدأ درسنا، ووعد مش هطوّل عليك.');await waitMs(950);
+    setTeacherMode('idle');
+  }finally{window.__vfTeacherIntroBusy=false}
+}
+
+function vfToast(message){const t=$('vfToast');if(!t)return;t.textContent=message;t.classList.add('show');clearTimeout(vfToast.timer);vfToast.timer=setTimeout(()=>t.classList.remove('show'),3600)}
+const vfTutorial=[['أهلاً بيك في VOLTAGE EDU AI','رحلتك التعليمية بقت أوضح وأمتع. اختار مرحلتك وامشي في المسار خطوة بخطوة.','🚀'],['اختار مرحلتك وسنتك','الزيجزاج هينقلك من المرحلة للسنة الدراسية، وبعدها الترم والمادة.','🧭'],['اختار نوع التعلم','شرح مباشر أو امتحان أو تدريب فردي أو حل أسئلة كتاب PDF.','📚'],['داخل الفصل','المستر بيجهز الحصة، والعداد بيحسب وقت التجهيز الحقيقي. وبعدها يبدأ الشرح والسبورة.','🎬'],['الصوت والإشعارات','قبل الحصة اختار صوتًا متاحًا. ولو وافقت على إشعارات Android هتوصلك تذكيرات مفيدة.','🎙️'],['جاهز تبدأ؟','بياناتك وتقدمك محفوظين على جهازك. تقدر ترجع للشرح التعريفي من الإعدادات.','🏆']];
+function vfShowTutorial(){vfState.tutorialIndex=0;vfRenderTutorial();$('vfGate').classList.add('show')}
+function vfRenderTutorial(){const i=vfState.tutorialIndex,[title,desc,art]=vfTutorial[i];$('vfGateCard').innerHTML=`<div class="vf-gate-art">${art}</div><span class="vf-kicker">VOLTAGE QUICK TOUR • ${i+1}/6</span><h2>${title}</h2><p>${desc}</p><div class="vf-tutorial-dots">${vfTutorial.map((_,n)=>`<i class="${n===i?'on':''}"></i>`).join('')}</div><div class="vf-gate-actions"><button class="btn secondary" onclick="vfSkipTutorial()">تخطي</button><button class="btn" onclick="vfNextTutorial()">${i===vfTutorial.length-1?'ابدأ رحلتك':'التالي'}</button></div>`}
+function vfNextTutorial(){if(vfState.tutorialIndex<vfTutorial.length-1){vfState.tutorialIndex++;vfRenderTutorial()}else vfSkipTutorial()}
+function vfSkipTutorial(){localStorage.setItem('voltage_tutorial_done_v43','1');$('vfGate').classList.remove('show');go('home')}
+async function vfShowProfileGate(){let p={};try{const d=await api('/api/dashboard');p=d.profile||{}}catch(e){}let apiReady=false;try{const st=await api('/api/status');apiReady=!!st.ai_ready}catch(e){}const stages=Object.entries(vfGradeTitles).map(([id,n])=>`<option value="${id}" ${p.grade_id===id?'selected':''}>${n}</option>`).join('');$('vfGateCard').innerHTML=`<div class="vf-gate-art">🪪</div><span class="vf-kicker">STUDENT IDENTITY</span><h2>بيانات الطالب</h2><p>خلينا نجهز ملفك عشان المستر يظبط الشرح على صفك.</p><div class="vf-field-grid"><div class="field"><label>اسم الطالب</label><input id="vfProfileName" maxlength="80" value="${String(p.student_name||'').replace(/[&<>"']/g,'')}" placeholder="اكتب اسمك"></div><div class="field"><label>السنة الدراسية</label><select id="vfProfileGrade">${stages}</select></div><div class="field"><label>المدرسة (اختياري)</label><input id="vfProfileSchool" value="${String(p.school_name||'').replace(/[&<>"']/g,'')}" placeholder="اسم المدرسة"></div><div class="field"><label>المحافظة (اختياري)</label><input id="vfProfileGov" value="${String(p.governorate||'').replace(/[&<>"']/g,'')}" placeholder="المحافظة"></div></div><div class="notice">Gemini API: <b>${apiReady?'متصل ومجهز':'لسه محتاج تضيف المفتاح'}</b><br>تجيب المفتاح من Google AI Studio، ثم تضيفه من الإعدادات. المفتاح لا يظهر في الملف الشخصي.</div><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">طريقة الحصول على Gemini API ↗</a><div class="vf-gate-actions"><button class="btn secondary" onclick="vfOpenSettingsForKey()">إعداد API</button><button class="btn" onclick="vfSaveProfileGate()">حفظ ومتابعة</button></div>`}
+async function vfSaveProfileGate(){const payload={name:$('vfProfileName').value.trim(),grade_id:$('vfProfileGrade').value,school:$('vfProfileSchool').value.trim(),governorate:$('vfProfileGov').value.trim(),target:'تحسين الفهم والتحصيل'};try{await api('/api/profile',payload);selectedGrade=payload.grade_id;$('profileGrade').value=payload.grade_id;$('studentName').value=payload.name;$('profileSchool').value=payload.school;$('profileGovernorate').value=payload.governorate;$('vfGate').classList.remove('show');if(!localStorage.getItem('voltage_tutorial_done_v42'))vfShowTutorial();else go('home')}catch(e){vfToast('مقدرناش نحفظ البيانات. جرّب تاني.')}}
+function vfOpenSettingsForKey(){$('vfGate').classList.remove('show');go('settings');vfToast('من هنا تقدر تضيف مفتاح Gemini وتختبر الاتصال.')}
+function vfSetRandomTheme(){
+ const themes=[['#4ad7ff','#b57cff','#ffd36e'],['#ff8a7a','#62ddcb','#9c8cff'],['#7de0ad','#59a9ff','#ffcf70'],['#f28fc8','#66d7ff','#a9ee8d'],['#ffb36d','#8b8cff','#65e1d2']];
+ const t=themes[Math.floor(Math.random()*themes.length)];document.documentElement.style.setProperty('--vf-glow',t[0]);document.documentElement.style.setProperty('--vf-glow2',t[1]);document.documentElement.style.setProperty('--vf-warm',t[2]);
+ const palettes=[['#176d9e','#4b4ca8','#a14b7b','#5b459f','#237e78','#2863a2','#a75c39','#67479b'],['#8a4c9e','#315ca8','#c05a75','#7446a3','#267d9c','#3d5fb0','#a05a35','#624caa'],['#247b75','#2765a8','#9a4f7b','#69459d','#376f9b','#5645a4','#b36b37','#66459d'],['#8b5c2e','#6549a8','#a64872','#4b55a7','#267e91','#3f5aa8','#9b5338','#68469b']];const p=palettes[Math.floor(Math.random()*palettes.length)];['a1','b1','a2','b2','a3','b3','a4','b4'].forEach((k,i)=>document.documentElement.style.setProperty('--vf-node-'+k,p[i]));
+}
+async function vfStartup(){
+ vfSetRandomTheme();vfShowStages();
+ try{if(window.VoltageAndroid?.requestNotificationsOnce)VoltageAndroid.requestNotificationsOnce()}catch(e){}
+ await new Promise(resolve=>setTimeout(resolve,420));
+ go('updates');
+ const update=await checkForUpdates();
+ await api('/api/dashboard').catch(()=>({profile:{}}));
+ $('vfSplash')?.classList.add('hide');
+ if(!update?.update_available){
+  if(!update?.configured)$('updateStatus').textContent='قناة التحديثات مش متوصلة حاليًا؛ نقدر نكمل استخدام التطبيق.';
+  if(!localStorage.getItem('voltage_tutorial_done_v43'))vfShowTutorial();else go('home');
+ }
+}
+function vfOpenTutorialAgain(){vfShowTutorial()}
+// The update center is a launch screen, not a navigation destination.
+function vfContinueFromUpdates(){if(!localStorage.getItem('voltage_tutorial_done_v43'))vfShowTutorial();else go('home')}
+// Real preparation timer: measure the actual /api/lesson/start request, never invent progress.
+const vfApiOriginal=api;let vfBusyCount=0,vfBusyTimer=null,vfBusyStarted=0;api=async function(url,body){if(url==='/api/lesson/start'){body={...(body||{}),term:vfState.term||'1'};vfPrepStart();try{return await vfApiOriginal(url,body)}finally{vfPrepStop()}}if(body){vfBusyStart(url);try{return await vfApiOriginal(url,body)}finally{vfBusyStop()}}return vfApiOriginal(url,body)};
+function vfBusyStart(url){vfBusyCount++;if(vfBusyCount>1)return;vfBusyStarted=Date.now();let el=$('vfProcessTimer');if(!el){el=document.createElement('div');el.id='vfProcessTimer';el.className='vf-toast';document.body.appendChild(el)}el.classList.add('show');const labels=url.includes('quiz')?'المستر بيجهز الأسئلة':url.includes('pdf')?'المستر بيراجع الكتاب':url.includes('profile')?'بنحفظ بياناتك': 'المستر شغال على طلبك';const tick=()=>{const sec=Math.floor((Date.now()-vfBusyStarted)/1000);el.textContent=labels+' • '+String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0')};tick();vfBusyTimer=setInterval(tick,1000)}
+function vfBusyStop(){vfBusyCount=Math.max(0,vfBusyCount-1);if(vfBusyCount)return;clearInterval(vfBusyTimer);const el=$('vfProcessTimer');if(el)el.classList.remove('show')}
+function vfPrepStart(){const o=$('prepOverlay');if(o)o.classList.remove('hide');vfState.prepStarted=Date.now();clearInterval(vfState.prepTimer);const tick=()=>{const sec=Math.floor((Date.now()-vfState.prepStarted)/1000);if($('prepCountdown'))$('prepCountdown').textContent=String(sec).padStart(2,'0');if($('prepStatus'))$('prepStatus').textContent='المستر بيراجع الدرس وبيجهز الشرح...'};tick();vfState.prepTimer=setInterval(tick,1000)}
+function vfPrepStop(){clearInterval(vfState.prepTimer);$('prepOverlay')?.classList.add('hide')}
+runPrepCountdown=async function(){vfPrepStop()};
+// Video-like classroom: tap once to reveal a non-seekable red LIVE timeline.
+function vfInstallVideoControls(){const scene=$('teachingScene');if(!scene||scene.dataset.vfVideoBound)return;scene.dataset.vfVideoBound='1';const hud=document.createElement('div');hud.className='vf-live-controls';hud.id='vfLiveControls';hud.innerHTML='<div class="vf-live-meta"><span>● LIVE • VOLTAGE CLASSROOM</span><span id="vfLiveTime">00:00</span></div><div class="vf-live-red"><i id="vfLiveFill"></i></div>';scene.appendChild(hud);scene.addEventListener('click',e=>{if(e.target.closest('.board-choice,.board-hint,.board-understanding-controls,button'))return;hud.classList.toggle('show');});}
+function vfVideoClockStart(){clearInterval(vfState.videoTimer);vfState.videoElapsed=0;vfState.videoTimer=setInterval(()=>{vfState.videoElapsed++;const t=$('vfLiveTime');if(t)t.textContent=new Date(vfState.videoElapsed*1000).toISOString().slice(14,19);const fill=$('vfLiveFill');if(fill)fill.style.width=(vfState.videoElapsed%100)+'%'},1000)}
+// Voice is chosen before entering a lesson. Keep existing Android speech engine.
+const vfOriginalStartLesson=startLesson;startLesson=async function(){vfVideoClockStart();return vfOriginalStartLesson()};
+// Bottom navigation mirrors the active page.
+const vfOriginalGo=go;go=function(page){vfOriginalGo(page);document.querySelectorAll('.vf-bottom button').forEach(b=>b.classList.toggle('active',b.dataset.vfPage===page));};
+// Add a direct tutorial entry under settings without changing the existing profile or API tools.
+function vfAddSettingsTour(){const host=$('settings');if(!host||$('vfTutorialSettings'))return;const c=document.createElement('div');c.className='card';c.id='vfTutorialSettings';c.innerHTML='<h3>جولة تعريفية</h3><p class="muted">تقدر تعيد شرح خطوات البرنامج في أي وقت.</p><button class="btn secondary" onclick="vfOpenTutorialAgain()">إعادة تشغيل Tutorial</button>';host.querySelector('.v4-settings-grid')?.appendChild(c)}
+// Initial launch sequence: update center -> student identity -> first-run tutorial -> home.
+window.addEventListener('load',()=>{vfInstallVideoControls();vfAddSettingsTour();setTimeout(()=>vfStartup(),450)});
+
 </script></body></html>"""
 
 def start_server():
@@ -2347,11 +3251,13 @@ def start_server():
     )
 
 init_db()
+init_feedback_table()
+threading.Thread(target=flush_feedback, daemon=True).start()
 
 if __name__ == "__main__":
     print("="*54)
     print("VOLTAGE EDU AI is starting...")
-    print("Open http://127.0.0.1:5000 on this device. (VOLTAGE EDU AI v3.1.1)")
+    print("Open http://127.0.0.1:5000 on this device. (VOLTAGE EDU AI v5.0.0)")
     print("AI configured:", bool(API_KEY))
     print("="*54)
     start_server()

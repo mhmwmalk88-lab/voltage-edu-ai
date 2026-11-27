@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200"><defs>
+<linearGradient id="g29c74c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b04dff"/><stop offset="1" stop-color="#2f6bff"/></linearGradient>
+<radialGradient id="s29c74c" cx=".3" cy=".2" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<rect width="240" height="200" rx="26" fill="url(#g29c74c)"/><rect width="240" height="200" rx="26" fill="url(#s29c74c)"/>
+<circle cx="28" cy="30" r="5" fill="#fff" opacity=".5"/><circle cx="212" cy="40" r="3.5" fill="#fff" opacity=".6"/><circle cx="205" cy="165" r="6" fill="#fff" opacity=".35"/>
+<rect x="58" y="44" width="124" height="112" rx="10" fill="#fff"/><text x="120" y="118" text-anchor="middle" font-family="Tahoma,Arial" font-weight="900" font-size="78" fill="#c0392b">ع</text><path d="M78 140h84" stroke="#e6a" stroke-width="5" stroke-linecap="round"/><circle cx="198" cy="32" r="22" fill="#fff"/><text x="198" y="41" text-anchor="middle" font-family="Arial" font-weight="900" font-size="26" fill="#2f6bff">2</text></svg>

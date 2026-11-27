@@ -1,13 +1,23 @@
 package com.voltage.eduai;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.Settings;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
@@ -18,7 +28,6 @@ import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -30,12 +39,26 @@ import com.chaquo.python.PyObject;
 
 import java.util.HashMap;
 import java.util.Locale;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.Calendar;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import androidx.core.content.FileProvider;
 
 public class MainActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    private String activeVoiceName = "صوت عربي افتراضي";
+    private float activeSpeechPitch = 0.86f;
+    private float activeSpeechRate = 0.94f;
+    private final HashMap<String, android.speech.tts.Voice> availableArabicVoices = new HashMap<>();
 
     private WebView webView;
     private TextToSpeech tts;
@@ -51,7 +74,6 @@ public class MainActivity extends Activity {
 
     private String activeText = "";
     private String activeId = "";
-    private static final int EXPORT_LOG_REQUEST = 7412;
 
     private int lastSpeechPosition = 0;
 
@@ -63,37 +85,11 @@ public class MainActivity extends Activity {
             getSharedPreferences("voltage_settings", MODE_PRIVATE);
 
         String savedKey = prefs.getString("gemini_key", "");
-
-        if (savedKey.isEmpty()) {
-            askForKey(prefs);
-        } else {
-            startApplication(savedKey);
-        }
+        String savedUpdateUrl = prefs.getString("update_manifest_url", "");
+        startApplication(savedKey, savedUpdateUrl);
     }
 
-    private void askForKey(SharedPreferences prefs) {
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("Gemini API Key");
-        input.setInputType(129);
-
-        new AlertDialog.Builder(this)
-            .setTitle("VOLTAGE EDU AI")
-            .setMessage("أدخل مفتاح Gemini لتفعيل الشرح بالذكاء الاصطناعي. يمكنك المتابعة بدونه.")
-            .setView(input)
-            .setCancelable(false)
-            .setPositiveButton("حفظ وتشغيل", (dialog, which) -> {
-                String key = input.getText().toString().trim();
-                prefs.edit().putString("gemini_key", key).apply();
-                startApplication(key);
-            })
-            .setNegativeButton("تشغيل بدون AI", (dialog, which) -> {
-                startApplication("");
-            })
-            .show();
-    }
-
-    private void startApplication(String apiKey) {
+    private void startApplication(String apiKey, String updateManifestUrl) {
         showSplash();
 
         try {
@@ -111,14 +107,16 @@ public class MainActivity extends Activity {
             if (!apiKey.isEmpty()) {
                 environment.callAttr("__setitem__", "GEMINI_API_KEY", apiKey);
             }
+            if (updateManifestUrl != null && !updateManifestUrl.isEmpty()) {
+                environment.callAttr("__setitem__", "VOLTAGE_UPDATE_MANIFEST_URL", updateManifestUrl);
+            }
 
             new Thread(() -> {
                 try {
                     py.getModule("app").callAttr("start_server");
                 } catch (Exception e) {
-                    android.util.Log.e("VOLTAGE_EDU", "Flask startup failed", e);
                     handler.post(() -> Toast.makeText(this,
-                        "تعذر تشغيل السيرفر: " + e.getMessage(),
+                        "التطبيق واجه مشكلة في بدء التشغيل. اقفل التطبيق وافتحه مرة تانية.",
                         Toast.LENGTH_LONG).show());
                 }
             }).start();
@@ -213,22 +211,45 @@ public class MainActivity extends Activity {
             }
 
             int result = tts.setLanguage(new Locale("ar", "EG"));
-
-            if (result == TextToSpeech.LANG_MISSING_DATA ||
-                result == TextToSpeech.LANG_NOT_SUPPORTED) {
-
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
                 result = tts.setLanguage(new Locale("ar"));
             }
-
-            if (result == TextToSpeech.LANG_MISSING_DATA ||
-                result == TextToSpeech.LANG_NOT_SUPPORTED) {
-
-                showTTSMessage("حمّل بيانات الصوت العربي من إعدادات تحويل النص إلى كلام");
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                showTTSMessage("الصوت العربي غير متوفر. حمّل بيانات العربية من إعدادات تحويل النص إلى كلام.");
                 return;
             }
 
-            tts.setSpeechRate(0.91f);
-            tts.setPitch(1.0f);
+            // Prefer an installed Egyptian Arabic voice. Android does not expose
+            // a reliable gender field, so never claim that a voice is male unless
+            // its engine name explicitly indicates it.
+            try {
+                Set<android.speech.tts.Voice> voices = tts.getVoices();
+                android.speech.tts.Voice selected = null;
+                if (voices != null) {
+                    for (android.speech.tts.Voice voice : voices) {
+                        if (voice == null || voice.getLocale() == null || !"ar".equalsIgnoreCase(voice.getLocale().getLanguage())) continue;
+                        String tag = voice.getLocale().toLanguageTag().toLowerCase(Locale.ROOT);
+                        availableArabicVoices.put(voice.getName(), voice);
+                        String name = voice.getName() == null ? "" : voice.getName().toLowerCase(Locale.ROOT);
+                        if (tag.equals("ar-eg") || tag.startsWith("ar-eg-")) {
+                            if (selected == null) selected = voice;
+                            if ((name.contains("male") || name.contains("man")) && !name.contains("female")) {
+                                selected = voice;
+                            }
+                        }
+                    }
+                }
+                if (selected != null) {
+                    tts.setVoice(selected);
+                    activeVoiceName = selected.getName() + " (" + selected.getLocale().toLanguageTag() + ")";
+                } else {
+                    activeVoiceName = "محرك الجهاز — العربية المصرية غير متاحة كصوت مستقل";
+                }
+            } catch (Exception ignored) {
+                activeVoiceName = "محرك الجهاز — العربية المصرية";
+            }
+            tts.setSpeechRate(activeSpeechRate);
+            tts.setPitch(activeSpeechPitch);
             ttsReady = true;
 
             tts.setOnUtteranceProgressListener(
@@ -334,23 +355,209 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void exportVoltageLog() {
+        public void saveGeminiApiKey(String key) {
             handler.post(() -> {
+                String clean = key == null ? "" : key.trim();
+                getSharedPreferences("voltage_settings", MODE_PRIVATE)
+                    .edit().putString("gemini_key", clean).apply();
                 try {
-                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("text/plain");
-                    intent.putExtra(Intent.EXTRA_TITLE, "voltage_edu_log.txt");
-                    startActivityForResult(intent, EXPORT_LOG_REQUEST);
+                    Python.getInstance().getModule("app").callAttr("set_api_key", clean);
+                    Toast.makeText(MainActivity.this,
+                        clean.isEmpty() ? "تم مسح مفتاح Gemini" : "تم حفظ مفتاح Gemini بأمان",
+                        Toast.LENGTH_LONG).show();
                 } catch (Exception e) {
-                    Toast.makeText(
-                        MainActivity.this,
-                        "تعذر فتح نافذة حفظ السجل: " + e.getMessage(),
-                        Toast.LENGTH_LONG
-                    ).show();
-                    android.util.Log.e("VOLTAGE_EDU", "Log export request failed", e);
+                    Toast.makeText(MainActivity.this,
+                        "تعذر تحديث إعداد الذكاء الاصطناعي. أعد فتح التطبيق.",
+                        Toast.LENGTH_LONG).show();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public String getUpdateManifestUrl() {
+            return getSharedPreferences("voltage_settings", MODE_PRIVATE).getString("update_manifest_url", "");
+        }
+
+        @JavascriptInterface
+        public void saveUpdateManifestUrl(String url) {
+            String clean = url == null ? "" : url.trim();
+            if (!clean.isEmpty() && !clean.startsWith("https://")) {
+                Toast.makeText(MainActivity.this, "رابط التحديث لازم يبدأ بـ HTTPS.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            getSharedPreferences("voltage_settings", MODE_PRIVATE).edit().putString("update_manifest_url", clean).apply();
+            try {
+                Python.getInstance().getModule("app").callAttr("set_update_manifest_url", clean);
+                Toast.makeText(MainActivity.this, clean.isEmpty() ? "تم مسح رابط التحديثات" : "تم حفظ رابط التحديثات", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(MainActivity.this, "تم حفظ الرابط. هيتم استخدامه عند فتح التطبيق مرة تانية.", Toast.LENGTH_LONG).show();
+            }
+        }
+
+        @JavascriptInterface
+        public void requestNotifications() {
+            handler.post(() -> {
+                createNotificationChannel();
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 8201);
+                } else {
+                    Toast.makeText(MainActivity.this, "الإشعارات مفعلة", Toast.LENGTH_SHORT).show();
+                    enableDefaultReminders();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void requestNotificationsOnce() {
+            handler.post(() -> {
+                SharedPreferences prefs = getSharedPreferences("voltage_settings", MODE_PRIVATE);
+                if (prefs.getBoolean("notification_permission_prompted", false)) return;
+                prefs.edit().putBoolean("notification_permission_prompted", true).apply();
+                createNotificationChannel();
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 8201);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void showNotification(String title, String message) {
+            handler.post(() -> postNotification(title, message));
+        }
+
+        @JavascriptInterface
+        public void scheduleReminder(long whenMillis, String title, String message) {
+            handler.post(() -> {
+                if (whenMillis <= System.currentTimeMillis()) return;
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    Toast.makeText(MainActivity.this, "اسمح بالإشعارات أولاً من الإعدادات.", Toast.LENGTH_LONG).show();
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 8201);
+                    return;
+                }
+                createNotificationChannel();
+                Intent intent = new Intent(MainActivity.this, ReminderReceiver.class);
+                intent.putExtra("title", title);
+                intent.putExtra("message", message);
+                int requestCode = (int)(whenMillis & 0x7fffffff);
+                PendingIntent pending = PendingIntent.getBroadcast(
+                    MainActivity.this, requestCode, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+                AlarmManager alarms = (AlarmManager)getSystemService(ALARM_SERVICE);
+                if (alarms != null) {
+                    alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMillis, pending);
+                    Toast.makeText(MainActivity.this, "تم حفظ التذكير", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getSpeechStatus() {
+            return ttsReady ? "الصوت الحالي: " + activeVoiceName + " — جودة الصوت ونوعه يعتمدان على محرك النطق المثبت على جهازك." : "محرك الصوت لسه بيجهّز أو بيانات العربية غير متاحة.";
+        }
+
+        @JavascriptInterface
+        public String getArabicVoicesJson() {
+            StringBuilder result = new StringBuilder("[");
+            boolean first = true;
+            for (android.speech.tts.Voice voice : availableArabicVoices.values()) {
+                if (!first) result.append(",");
+                first = false;
+                result.append("{\"name\":").append(JSONObjectQuote(voice.getName()))
+                    .append(",\"locale\":").append(JSONObjectQuote(voice.getLocale().toLanguageTag())).append("}");
+            }
+            return result.append("]").toString();
+        }
+
+        @JavascriptInterface
+        public void selectSpeechVoice(String name) {
+            handler.post(() -> {
+                android.speech.tts.Voice voice = availableArabicVoices.get(name);
+                if (tts != null && voice != null) {
+                    int result = tts.setVoice(voice);
+                    if (result == TextToSpeech.SUCCESS) activeVoiceName = voice.getName() + " (" + voice.getLocale().toLanguageTag() + ")";
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setSpeechStyle(float pitch, float rate) {
+            handler.post(() -> {
+                activeSpeechPitch = Math.max(0.65f, Math.min(1.35f, pitch));
+                activeSpeechRate = Math.max(0.78f, Math.min(1.12f, rate));
+                if (tts != null && ttsReady) {
+                    tts.setPitch(activeSpeechPitch);
+                    tts.setSpeechRate(activeSpeechRate);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void markLessonAttended() {
+            getSharedPreferences("voltage_settings", MODE_PRIVATE).edit()
+                .putString("last_lesson_day", new java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(new java.util.Date()))
+                .apply();
+        }
+
+        @JavascriptInterface
+        public void scheduleDailyReminder(int hour, int minute) {
+            handler.post(() -> {
+                if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return;
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    Toast.makeText(MainActivity.this, "اسمح بالإشعارات أولاً من الإعدادات.", Toast.LENGTH_LONG).show();
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 8201);
+                    return;
+                }
+                getSharedPreferences("voltage_settings", MODE_PRIVATE).edit()
+                    .putBoolean("daily_reminder_enabled", true).putInt("daily_reminder_hour", hour)
+                    .putInt("daily_reminder_minute", minute).apply();
+                ReminderScheduler.schedule(MainActivity.this, hour, minute);
+                Toast.makeText(MainActivity.this, "تم تفعيل تذكير يومي اختياري.", Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelDailyReminder() {
+            getSharedPreferences("voltage_settings", MODE_PRIVATE).edit().putBoolean("daily_reminder_enabled", false).apply();
+            ReminderScheduler.cancel(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstall(String url, String sha256, long expectedBytes) {
+            handler.post(() -> {
+                if (url == null || !url.startsWith("https://") || sha256 == null || !sha256.matches("(?i)[a-f0-9]{64}") || expectedBytes < 1 || expectedBytes > 120L * 1024L * 1024L) {
+                    runJs("window.onVoltageUpdateFinished(false,'بيانات التحديث غير آمنة أو غير مكتملة.')");
+                    return;
+                }
+                updateExecutor.execute(() -> downloadUpdateApk(url, sha256.toLowerCase(Locale.ROOT), expectedBytes));
+            });
+        }
+
+        @JavascriptInterface
+        public void openExternal(String url) {
+            handler.post(() -> {
+                try {
+                    Uri u = Uri.parse(url == null ? "" : url.trim());
+                    String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
+                    boolean ok = "https".equals(u.getScheme()) && (host.equals("aistudio.google.com") || host.equals("github.com"));
+                    if (!ok) { Toast.makeText(MainActivity.this, "الرابط ده مش مسموح يتفتح من هنا.", Toast.LENGTH_SHORT).show(); return; }
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "تعذر فتح المتصفح. انسخ الرابط وافتحه بنفسك.", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        /** Remembers the app version in which a code error happened (0 = none) so the background check can say "المستر خف". */
+        @JavascriptInterface
+        public void setIncidentPending(int versionCode) {
+            getSharedPreferences("voltage_settings", MODE_PRIVATE).edit()
+                .putInt("incident_vc", Math.max(0, versionCode))
+                .putInt("incident_notified_vc", 0).apply();
         }
 
         @JavascriptInterface
@@ -404,6 +611,107 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void downloadUpdateApk(String url, String expectedSha256, long expectedBytes) {
+        File target = null;
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(30000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent", "VOLTAGE-EDU-AI-Updater");
+            connection.connect();
+            if (connection.getURL() == null || !"https".equalsIgnoreCase(connection.getURL().getProtocol())) throw new Exception("رابط التنزيل النهائي لازم يظل HTTPS.");
+            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) throw new Exception("خادم التحديث لم يرجع ملف APK صالحًا.");
+            long announced = connection.getContentLengthLong();
+            if (announced > 0 && announced != expectedBytes) throw new Exception("حجم الملف لا يطابق بيانات التحديث.");
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = getCacheDir();
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("تعذر تجهيز مساحة التنزيل.");
+            target = new File(dir, "voltage-edu-update.apk");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            long total = 0;
+            byte[] buffer = new byte[32768];
+            try (InputStream in = connection.getInputStream(); FileOutputStream out = new FileOutputStream(target)) {
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    total += read;
+                    if (total > 120L * 1024L * 1024L || total > expectedBytes) throw new Exception("حجم التنزيل تجاوز الحجم المعلن.");
+                    out.write(buffer, 0, read);
+                    digest.update(buffer, 0, read);
+                    final int percent = (int)Math.min(99, total * 100L / expectedBytes);
+                    runJs("window.onVoltageUpdateProgress(" + percent + "," + JSONObjectQuote("جاري تنزيل التحديث " + percent + "%") + ")");
+                }
+                out.getFD().sync();
+            }
+            StringBuilder actual = new StringBuilder();
+            for (byte b : digest.digest()) actual.append(String.format(Locale.US, "%02x", b));
+            if (total != expectedBytes || !actual.toString().equals(expectedSha256)) throw new Exception("فشل التحقق من سلامة التحديث. الملف لم يتم فتحه للتثبيت.");
+            File completedApk = target;
+            handler.post(() -> openApkInstaller(completedApk));
+        } catch (Exception e) {
+            if (target != null && target.exists()) target.delete();
+            String message = e.getMessage() == null ? "تعذر تنزيل التحديث." : e.getMessage();
+            runJs("window.onVoltageUpdateFinished(false," + JSONObjectQuote(message) + ")");
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private String JSONObjectQuote(String value) {
+        return "\"" + String.valueOf(value).replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ") + "\"";
+    }
+
+    private void openApkInstaller(File apk) {
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+                settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(settings);
+                runJs("window.onVoltageUpdateFinished(true,'تم تنزيل التحديث والتحقق منه. اسمح بالتثبيت من هذا المصدر ثم اضغط تنزيل وتثبيت مرة أخرى.')");
+                return;
+            }
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(uri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(install);
+            runJs("window.onVoltageUpdateFinished(true,'تم فتح شاشة تثبيت Android. راجع الإصدار ووافق لو حابب تثبته.')");
+        } catch (Exception e) {
+            runJs("window.onVoltageUpdateFinished(false,'تعذر فتح مثبت Android. جرّب تنزيل التحديث مرة أخرى.')");
+        }
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                "voltage_updates", "VOLTAGE EDU AI",
+                NotificationManager.IMPORTANCE_DEFAULT
+            );
+            channel.setDescription("تنبيهات جاهزية الحصص والتحديثات");
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) manager.createNotificationChannel(channel);
+        }
+    }
+
+    private void postNotification(String title, String message) {
+        createNotificationChannel();
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return;
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? new Notification.Builder(this, "voltage_updates")
+            : new Notification.Builder(this);
+        builder.setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title == null ? "VOLTAGE EDU AI" : title)
+            .setContentText(message == null ? "" : message)
+            .setAutoCancel(true);
+        NotificationManager manager =
+            (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+        if (manager != null) manager.notify((int)(System.currentTimeMillis() & 0x7fffffff), builder.build());
+    }
+
     private void restorePreviousOrientation() {
         immersiveMode = false;
 
@@ -427,6 +735,24 @@ public class MainActivity extends Activity {
         }, 1000);
     }
 
+    /** First time notifications are allowed: turn on the motivational reminders (the student can switch them off in settings). */
+    private void enableDefaultReminders() {
+        SharedPreferences sp = getSharedPreferences("voltage_settings", MODE_PRIVATE);
+        if (sp.contains("daily_reminder_enabled")) return;
+        sp.edit().putBoolean("daily_reminder_enabled", true).putInt("daily_reminder_hour", 10).putInt("daily_reminder_minute", 0).apply();
+        ReminderScheduler.schedule(this, 10, 0);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 8201) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            Toast.makeText(this, granted ? "تم السماح بالإشعارات." : "الإشعارات متوقفة؛ تقدر تفعّلها لاحقًا من إعدادات الجهاز.", Toast.LENGTH_LONG).show();
+            if (granted) enableDefaultReminders();
+        }
+    }
+
     @Override
     public void onBackPressed() {
         if (immersiveMode && webView != null) {
@@ -445,45 +771,12 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-
-        if (requestCode == EXPORT_LOG_REQUEST && resultCode == RESULT_OK
-                && data != null && data.getData() != null) {
-            try {
-                Python py = Python.getInstance();
-                PyObject module = py.getModule("app");
-                String currentLog = module.callAttr("export_log_text").toString();
-
-                try (OutputStream output = getContentResolver().openOutputStream(data.getData())) {
-                    if (output == null) throw new Exception("تعذر فتح الملف");
-                    output.write(currentLog.getBytes(StandardCharsets.UTF_8));
-                    output.flush();
-                }
-
-                Toast.makeText(
-                    this,
-                    "تم تصدير أحدث سجل للبرنامج بنجاح",
-                    Toast.LENGTH_LONG
-                ).show();
-            } catch (Exception e) {
-                android.util.Log.e("VOLTAGE_EDU", "Log export failed", e);
-                Toast.makeText(
-                    this,
-                    "فشل تصدير السجل: " + e.getMessage(),
-                    Toast.LENGTH_LONG
-                ).show();
-            }
-        }
-    }
-
-    @Override
     protected void onDestroy() {
         if (tts != null) {
             tts.stop();
             tts.shutdown();
         }
-
+        updateExecutor.shutdownNow();
         super.onDestroy();
     }
 }
