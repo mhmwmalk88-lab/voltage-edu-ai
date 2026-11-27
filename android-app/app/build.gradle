@@ -1,4 +1,4 @@
-plugins {
+وابحث عن:plugins {
     id 'com.android.application'
     id 'com.chaquo.python'
 }
@@ -45,7 +45,7 @@ android {
 
 chaquopy {
     defaultConfig {
-        version = "3.14"
+        version = "3.13"
         buildPython("python3")
 
         pip {
