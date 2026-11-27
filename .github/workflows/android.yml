@@ -44,6 +44,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # local.properties contains the Android SDK path from the developer's device.
+      # GitHub-hosted runners provide ANDROID_HOME themselves.
+      - name: Remove local Android SDK path
+        run: rm -f android-app/local.properties
+
       - name: Read and verify version
         id: ver
         run: |

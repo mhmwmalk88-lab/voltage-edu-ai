@@ -1,3 +1,6 @@
+# Local Android SDK path (must not be committed)
+local.properties
+
 .env
 *.db
 *.sqlite
@@ -15,3 +18,13 @@ dist/
 backups/
 *_before*.py
 voltage_error.log
+
+# VOLTAGE EDU AI rotating runtime logs
+voltage_edu_log.txt*
+
+# VOLTAGE 5.1 — never commit secrets or signing keys
+.voltage_key
+.voltage_remote.json
+*.jks
+*.keystore
+voltage-keystore/
