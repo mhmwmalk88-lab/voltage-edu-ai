@@ -1,6 +1,7 @@
 package com.voltage.eduai;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.app.Notification;
@@ -24,10 +25,14 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.Gravity;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsPromptResult;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -59,6 +64,9 @@ public class MainActivity extends Activity {
     private float activeSpeechPitch = 0.86f;
     private float activeSpeechRate = 0.94f;
     private final HashMap<String, android.speech.tts.Voice> availableArabicVoices = new HashMap<>();
+
+    private static final int FILE_CHOOSER_REQUEST = 7314;
+    private ValueCallback<Uri[]> pendingFileCallback;
 
     private WebView webView;
     private TextToSpeech tts;
@@ -180,6 +188,54 @@ public class MainActivity extends Activity {
 
         webView.addJavascriptInterface(new AndroidBridge(), "VoltageAndroid");
 
+        // Android WebView needs WebChromeClient for HTML file inputs and JS prompt().
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(
+                WebView view,
+                ValueCallback<Uri[]> filePathCallback,
+                FileChooserParams fileChooserParams
+            ) {
+                if (pendingFileCallback != null) {
+                    pendingFileCallback.onReceiveValue(null);
+                }
+                pendingFileCallback = filePathCallback;
+
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("application/pdf");
+                try {
+                    startActivityForResult(pick, FILE_CHOOSER_REQUEST);
+                } catch (Exception e) {
+                    pendingFileCallback = null;
+                    filePathCallback.onReceiveValue(null);
+                    Toast.makeText(MainActivity.this,
+                        "تعذر فتح ملفات الجهاز. جرّب مرة تانية.", Toast.LENGTH_LONG).show();
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(
+                WebView view, String url, String message,
+                String defaultValue, JsPromptResult result
+            ) {
+                EditText input = new EditText(MainActivity.this);
+                input.setSingleLine(true);
+                input.setText(defaultValue == null ? "" : defaultValue);
+                input.setHint("اكتب اسم الدرس هنا");
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle(message == null ? "إدخال" : message)
+                    .setView(input)
+                    .setPositiveButton("متابعة", (dialog, which) ->
+                        result.confirm(input.getText().toString().trim()))
+                    .setNegativeButton("إلغاء", (dialog, which) -> result.cancel())
+                    .setOnCancelListener(dialog -> result.cancel())
+                    .show();
+                return true;
+            }
+        });
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
@@ -201,6 +257,20 @@ public class MainActivity extends Activity {
         setContentView(webView);
         initializeTTS();
         retryLoading();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            if (pendingFileCallback == null) return;
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                results = new Uri[]{data.getData()};
+            }
+            pendingFileCallback.onReceiveValue(results);
+            pendingFileCallback = null;
+        }
     }
 
     private void initializeTTS() {
@@ -772,6 +842,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (pendingFileCallback != null) {
+            pendingFileCallback.onReceiveValue(null);
+            pendingFileCallback = null;
+        }
         if (tts != null) {
             tts.stop();
             tts.shutdown();

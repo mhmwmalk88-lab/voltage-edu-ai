@@ -23,8 +23,8 @@ load_dotenv(ROOT / ".env")
 APP_NAME = "VOLTAGE EDU AI"
 API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-APP_VERSION = "5.1.0"
-APP_VERSION_CODE = 8
+APP_VERSION = "5.1.2"
+APP_VERSION_CODE = 10
 # Default OTA channel: the update.json published with every GitHub Release (see .github/workflows/android.yml).
 DEFAULT_UPDATE_MANIFEST_URL = "https://github.com/mhmwmalk88-lab/voltage-edu-ai/releases/latest/download/update.json"
 UPDATE_MANIFEST_URL = os.getenv("VOLTAGE_UPDATE_MANIFEST_URL", DEFAULT_UPDATE_MANIFEST_URL).strip()
