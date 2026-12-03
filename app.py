@@ -4,10 +4,10 @@ VOLTAGE EDU AI - Single-file Android-friendly Flask app
 Run: python app.py
 Requires a Gemini API key in .env (never put the key in frontend code).
 """
-import os, json, re, sqlite3, uuid, time, hashlib, threading
+import os, json, re, sqlite3, uuid, time, hashlib, threading, base64, wave, io
 from pathlib import Path
 from datetime import datetime
-from flask import Flask, request, jsonify, render_template_string, send_from_directory, g
+from flask import Flask, request, jsonify, render_template_string, send_from_directory, g, Response
 from werkzeug.utils import secure_filename
 import requests
 from dotenv import load_dotenv
@@ -23,8 +23,8 @@ load_dotenv(ROOT / ".env")
 APP_NAME = "VOLTAGE EDU AI"
 API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-APP_VERSION = "5.1.2"
-APP_VERSION_CODE = 10
+APP_VERSION = "1.0.0"
+APP_VERSION_CODE = 11
 # Default OTA channel: the update.json published with every GitHub Release (see .github/workflows/android.yml).
 DEFAULT_UPDATE_MANIFEST_URL = "https://github.com/mhmwmalk88-lab/voltage-edu-ai/releases/latest/download/update.json"
 UPDATE_MANIFEST_URL = os.getenv("VOLTAGE_UPDATE_MANIFEST_URL", DEFAULT_UPDATE_MANIFEST_URL).strip()
@@ -179,7 +179,7 @@ def set_update_manifest_url(value):
     UPDATE_MANIFEST_URL = value[:1000]
     return True
 
-def gemini(prompt, json_mode=False):
+def gemini(prompt, json_mode=False, system=None, history=None, image=None, temperature=0.35, max_tokens=12000):
     started = time.perf_counter()
     log_event("GEMINI_REQUEST_STARTED", json_mode=json_mode)
 
@@ -191,10 +191,17 @@ def gemini(prompt, json_mode=False):
         raise RuntimeError("مفتاح Gemini غير مضاف بعد. افتح الإعدادات وأضف المفتاح من صفحة إعدادات الذكاء الاصطناعي.")
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+    contents = []
+    for role, text in (history or []):
+        contents.append({"role": role, "parts": [{"text": text}]})
+    user_parts = [{"text": prompt}]
+    if image:
+        user_parts.append({"inline_data": {"mime_type": image["mime"], "data": image["data"]}})
+    contents.append({"role": "user", "parts": user_parts})
     payload = {
-        "system_instruction": {"parts":[{"text":SYSTEM}]},
-        "contents":[{"role":"user","parts":[{"text":prompt}]}],
-        "generationConfig":{"temperature":0.35,"maxOutputTokens":12000}
+        "system_instruction": {"parts":[{"text": system or SYSTEM}]},
+        "contents": contents,
+        "generationConfig":{"temperature":temperature,"maxOutputTokens":max_tokens}
     }
 
     if json_mode:
@@ -252,7 +259,7 @@ def gemini(prompt, json_mode=False):
         raise RuntimeError("وصل رد غير صالح من خدمة الذكاء الاصطناعي.")
 
     try:
-        result = "\\n".join(
+        result = "\n".join(
             x.get("text", "")
             for x in data["candidates"][0]["content"]["parts"]
         )
@@ -312,7 +319,39 @@ def parse_json(text):
     s = re.sub(r"\s*```$", "", s)
     return json.loads(s)
 
+@app.before_request
+def capture_request_context():
+    """Optional fields any /api POST may carry: grade_label, country, curriculum, ui_lang."""
+    g.grade_label = g.country = g.curriculum = ""
+    g.ui_lang = "ar"
+    if request.method == "POST" and request.path.startswith("/api/") and request.is_json:
+        d = request.get_json(silent=True)
+        if isinstance(d, dict):
+            g.grade_label = str(d.get("grade_label", ""))[:80]
+            g.country = str(d.get("country", ""))[:60]
+            g.curriculum = str(d.get("curriculum", ""))[:80]
+            g.ui_lang = "en" if str(d.get("ui_lang", "ar")) == "en" else "ar"
+
+def curriculum_phrase():
+    try:
+        return "منهج " + g.curriculum if g.curriculum else "السياق المصري"
+    except RuntimeError:
+        return "السياق المصري"
+
+def lang_instruction():
+    try:
+        if g.ui_lang == "en":
+            return "Write the whole answer in clear, simple English."
+    except RuntimeError:
+        pass
+    return "اكتب بالعربية المصرية التعليمية الواضحة."
+
 def current_grade_label():
+    try:
+        if g.grade_label:
+            return g.grade_label + (" — " + g.country if g.country else "")
+    except RuntimeError:
+        pass
     try:
         with db() as c:
             row=c.execute("SELECT grade_id FROM profile WHERE id=1").fetchone()
@@ -321,6 +360,8 @@ def current_grade_label():
         return "تالتة ثانوي"
 
 def subject_name(sid):
+    if str(sid).startswith("x:"):
+        return str(sid)[2:82]
     for s in SUBJECTS:
         if s["id"] == sid: return s["name"]
     return SUBJECT_LABELS.get(sid, "مادة عامة")
@@ -385,7 +426,7 @@ def check_update_manifest():
 
 @app.get("/")
 def home():
-    resp = send_from_directory(str(ROOT / "static" / "ui"), "index.html")
+    resp = send_from_directory(str(ROOT / "static" / "v1"), "index.html")
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -936,8 +977,10 @@ def lesson_start():
     grade_id=profile_data.get("grade_id","s3")
     grade_id=requested_grade if requested_grade in GRADE_LABELS else "s3"
     grade_label=GRADE_LABELS.get(grade_id,"تالتة ثانوي")
+    if g.grade_label:
+        grade_label = current_grade_label()
     prompt=f"""
-أنت مدرس خبير يدرّس للطالب أو الطالبة في الصف {grade_label} وفق السياق المصري.
+أنت مدرس خبير يدرّس للطالب أو الطالبة في الصف {grade_label} وفق {curriculum_phrase()}.
 المادة: {subject}. الفصل الدراسي: {term_label}. الدرس: {lesson}.
 مصدر الكتاب إن وجد: {source or 'لم يتم إرفاق مصدر؛ لا تخترع ترتيباً رسمياً للمنهج.'}
 اسم المتعلم: {student_name}. خاطبه بصياغة محايدة مناسبة للجميع. صمّم خطة حصة عميقة جداً متدرجة. لا تختصر الموضوع في عناوين أو فقرة واحدة. اشرح التعريفات والاشتقاقات وشروط القوانين والحالات الخاصة والاستثناءات والربط بين الأفكار وأمثلة متعددة وأخطاء الطلاب المعتادة وأسئلة الاستنتاج. اجعل الشرح بمستوى مناسب تماماً للصف المحدد، مع خطوات رياضية كاملة وتبرير كل خطوة.
@@ -946,7 +989,7 @@ def lesson_start():
 كل مرحلة يجب أن تكون درساً حقيقياً: شرح تفصيلي موسع (250 كلمة تقريباً متى احتاجت الفكرة)، مثال محلول عند ملاءمته، 3-6 أسطر سبورة قصيرة، وسؤال اختيار من متعدد واحد يوقف الحصة. أضف تفريعات وأمثلة إضافية ولا تختصر لمجرد إنهاء الرد. الهدف أن تكون الحصة قابلة للتمدد إلى جلسة طويلة قد تقترب من ساعتين في الدروس الكبيرة، دون حشو أو تكرار.
 أخرج JSON فقط بالشكل:
 {{"title":"...","coverage_note":"...","objectives":["..."],"segments":[{{"title":"...","goal":"...","explanation":"شرح مفصل لا يقل عن 180 كلمة إذا سمحت الفكرة","board_lines":["..."],"example":"مثال محلول خطوة خطوة","checkpoint":{{"question":"...","options":["...","...","...","..."],"correct_index":0,"feedback":"...","hint":"..."}}}}]}}
-اكتب بالعربية المصرية التعليمية الواضحة. لا تستخدم HTML. اجعل الإجابة قابلة للتدريس وليس مجرد عناوين.
+{lang_instruction()} لا تستخدم HTML. اجعل الإجابة قابلة للتدريس وليس مجرد عناوين.
 """
     try:
         data=parse_json(gemini(prompt,True))
@@ -1033,7 +1076,7 @@ def lesson_reteach():
     )
 
     prompt = f"""
-أنت مدرس خبير للطالب أو الطالبة في الصف {current_grade_label()} وفق المنهج المصري.
+أنت مدرس خبير للطالب أو الطالبة في الصف {current_grade_label()} وفق {curriculum_phrase()}.
 
 المادة: {subject_name(row['subject'])}
 الدرس: {row['lesson']}
@@ -1103,7 +1146,7 @@ def remote_cfg(key, default=""):
         return os.getenv("VOLTAGE_" + key.upper(), default)
 
 def save_remote_cfg(data):
-    keep = {k: str(data[k])[:300] for k in ("feedback_url", "feedback_key") if data.get(k)}
+    keep = {k: str(data[k])[:600] for k in ("feedback_url", "feedback_key", "notice", "notice_en", "tts_model") if data.get(k)}
     if not keep:
         return
     try:
@@ -1202,6 +1245,316 @@ def ai_test():
     except Exception as e:
         msg = friendly_ai_error(e)
         return jsonify(error=msg, user_message=msg), 502
+
+
+# ======================= v1.0 additions =======================
+def ai_json(prompt, system=None, max_tokens=9000, temperature=0.4):
+    raw = gemini(prompt, True, system=system, temperature=temperature, max_tokens=max_tokens)
+    try:
+        return parse_json(raw)
+    except Exception:
+        raw2 = gemini("أعد كتابة المحتوى التالي كـ JSON صالح فقط بنفس الحقول ودون أي نص آخر:\n" + raw[:9000], True, max_tokens=max_tokens)
+        return parse_json(raw2)
+
+def ai_fail(e):
+    msg = friendly_ai_error(e)
+    return jsonify(error=msg, user_message=msg), 502
+
+EDU_AI_SYSTEM = """أنت Edu AI، مساعد تعليمي ذكي داخل تطبيق VOLTAGE EDU AI.
+- تشرح بوضوح وبخطوات، وتبدأ بالمفيد مباشرة، وتستخدم أمثلة بسيطة.
+- لو أرسل المستخدم صورة (مسألة، سؤال، رسم، صفحة كتاب) اقرأها بدقة، قل ما فهمته منها باختصار، ثم حلّها أو اشرحها خطوة بخطوة.
+- لو الصورة غير واضحة أو ناقصة اطلب صورة أوضح بدل التخمين.
+- لا تتظاهر بالتأكد من شيء لست متأكداً منه، ونبّه لو الإجابة تحتاج مراجعة مع المدرس أو الكتاب.
+- في الأمور الطبية أو القانونية أو الدينية الدقيقة: قدّم معلومات عامة ووجّه لمتخصص أو مرجع موثوق.
+- رد بلغة المستخدم (عربية مصرية مبسطة، أو English إن كتب بالإنجليزية). استخدم Markdown خفيفاً (قوائم، **خط عريض**، وكتل كود عند الحاجة)."""
+
+MODE_EXTRA = {
+    "islamic": """
+أنت الآن مساعد تعليمي إسلامي عام. مرجعيتك القرآن والسنة الصحيحة وفهم أهل العلم المعتبرين. عند الاستشهاد بآية أو حديث اذكر السورة/الرقم أو المصدر، وإن لم تكن متأكداً من صحة نص فقل ذلك ولا تخترع نصوصاً أو أسانيد.
+عند اختلاف المذاهب الفقهية اذكر الأقوال المشهورة بإيجاز وبأدب، ولا تُصدر فتاوى فردية في الأمور الخاصة أو الدقيقة، ووجّه السائل لعالم أو دار الإفتاء في بلده. ابتعد عن الجدل والتكفير والسياسة.""",
+    "code": """
+أنت الآن مساعد برمجة. اكتب كوداً صحيحاً وقصيراً مع شرح الفكرة، ونبّه لأي افتراضات. عند وجود خطأ اشرح سببه ثم أعطِ الإصلاح. لا تساعد في برمجيات خبيثة أو اختراق أنظمة بدون إذن أو سرقة بيانات؛ اشرح الأمن بشكل دفاعي فقط.""",
+    "tutor": """
+أنت الآن مصحّح تمارين ودود: قل هل الإجابة صحيحة، صحّح الأخطاء بإيجاز، وأعطِ نصيحة واحدة محددة للتحسين. كن مشجعاً ومختصراً.""",
+}
+
+def chat_system(mode):
+    extra = MODE_EXTRA.get(mode, "")
+    lang = "\nالمستخدم يفضل الإجابة بالإنجليزية." if g.ui_lang == "en" else ""
+    return EDU_AI_SYSTEM + extra + lang
+
+@app.post("/api/chat")
+def chat_api():
+    d = request.get_json(silent=True) or {}
+    msgs = d.get("messages") or []
+    if not isinstance(msgs, list) or not msgs:
+        return jsonify(error="اكتب رسالة أو ابعت صورة.", error_code="BAD_REQUEST"), 400
+    hist = []
+    for m in msgs[-13:-1]:
+        if not isinstance(m, dict):
+            continue
+        role = "model" if m.get("role") in ("model", "assistant") else "user"
+        text = str(m.get("text", ""))[:4000]
+        if text.strip():
+            hist.append((role, text))
+    while hist and hist[0][0] == "model":
+        hist.pop(0)
+    last = msgs[-1] if isinstance(msgs[-1], dict) else {}
+    text = str(last.get("text", "")).strip()[:4000]
+    image = None
+    img = d.get("image")
+    if isinstance(img, dict) and img.get("data"):
+        mime = str(img.get("mime", "image/jpeg"))
+        data = str(img.get("data"))
+        if mime not in ("image/jpeg", "image/png", "image/webp") or len(data) > 9_000_000:
+            return jsonify(error="الصورة لازم تكون JPG أو PNG أو WEBP وأقل من 6 ميجا.", error_code="BAD_REQUEST"), 400
+        try:
+            base64.b64decode(data, validate=True)
+        except Exception:
+            return jsonify(error="الصورة غير صالحة.", error_code="BAD_REQUEST"), 400
+        image = {"mime": mime, "data": data}
+    if not text and not image:
+        return jsonify(error="اكتب رسالة أو ابعت صورة.", error_code="BAD_REQUEST"), 400
+    try:
+        out = gemini(text or "اقرأ الصورة وساعدني فيها.", False, system=chat_system(str(d.get("mode", "edu"))),
+                     history=hist, image=image, temperature=0.5, max_tokens=4000)
+        return jsonify(reply=out.strip())
+    except Exception as e:
+        return ai_fail(e)
+
+@app.post("/api/explain")
+def explain_api():
+    """Full written explanation (no animated teacher): article-style, with examples and a mini quiz."""
+    d = request.get_json(silent=True) or {}
+    sid = str(d.get("subject", ""))
+    lesson = str(d.get("lesson", "")).strip()[:180]
+    if not lesson:
+        return jsonify(error="اختار الدرس الأول.", error_code="BAD_REQUEST"), 400
+    prompt = f"""
+اشرح الدرس التالي شرحاً كاملاً ومكتوباً للطالب في الصف {current_grade_label()} وفق {curriculum_phrase()}.
+المادة: {subject_name(sid)}. الدرس: {lesson}.
+الأسلوب: مدرس مصري خبير ومحبوب؛ يبسّط الفكرة بتشبيهات من الحياة اليومية، يبدأ بسؤال أو موقف يشد الانتباه، يشرح بالتدريج، ويستخدم نبرة ودودة وخفيفة الظل باحترام. لا تذكر اسم أي مدرس حقيقي ولا تقلّد شخصاً بعينه.
+لا تخترع أرقام صفحات أو ترتيباً رسمياً للمنهج. إن لم تكن متأكداً من جزئية قل ذلك في note.
+{lang_instruction()}
+أخرج JSON فقط:
+{{"title":"...","hook":"افتتاحية قصيرة تشد الانتباه","intro":"مقدمة","sections":[{{"heading":"...","text":"شرح مفصل (120-220 كلمة)","bullets":["نقطة"],"example":"مثال محلول أو موقف","tip":"نصيحة أو فخ شائع"}}],"summary":["أهم 5 نقاط"],"memory_tricks":["حيلة للحفظ"],"mini_quiz":[{{"question":"...","options":["أ","ب","ج","د"],"correct_index":0,"explanation":"..."}}],"note":""}}
+اكتب 5 إلى 8 أقسام و4 أسئلة في mini_quiz.
+"""
+    try:
+        data = ai_json(prompt, max_tokens=14000)
+        secs = data.get("sections")
+        if not isinstance(secs, list) or not secs:
+            raise ValueError("شرح غير مكتمل")
+        quiz = []
+        for q in data.get("mini_quiz", []) or []:
+            if isinstance(q, dict) and len(q.get("options", [])) == 4 and q.get("correct_index") in (0, 1, 2, 3):
+                quiz.append(q)
+        data["mini_quiz"] = quiz
+        data.setdefault("summary", []); data.setdefault("memory_tricks", []); data.setdefault("hook", ""); data.setdefault("intro", "")
+        return jsonify(data)
+    except Exception as e:
+        return ai_fail(e)
+
+@app.post("/api/units")
+def units_api():
+    """AI-suggested units/lessons for a grade+subject (shown as 'suggested', not official)."""
+    d = request.get_json(silent=True) or {}
+    sid = str(d.get("subject", ""))
+    prompt = f"""
+اقترح هيكلاً تقريبياً لوحدات ودروس مادة {subject_name(sid)} للصف {current_grade_label()} وفق {curriculum_phrase()}.
+هذا اقتراح تقريبي وليس الفهرس الرسمي، فلا تختلق أرقام صفحات. {lang_instruction()}
+أخرج JSON فقط: {{"units":[{{"name":"الوحدة الأولى: ...","difficulty":1,"lessons":["اسم درس","..."]}}]}}
+اكتب من 3 إلى 6 وحدات، في كل وحدة من 3 إلى 6 دروس. difficulty رقم من 0 (سهل) إلى 2 (صعب).
+"""
+    try:
+        data = ai_json(prompt, max_tokens=5000)
+        units = []
+        for u in data.get("units", []) or []:
+            if isinstance(u, dict) and u.get("name") and isinstance(u.get("lessons"), list) and u["lessons"]:
+                units.append({"name": str(u["name"])[:120], "difficulty": max(0, min(int(u.get("difficulty", 1) or 1), 2)),
+                              "lessons": [str(x)[:140] for x in u["lessons"][:8]]})
+        if not units:
+            raise ValueError("لم يتم إنشاء وحدات")
+        return jsonify(units=units)
+    except Exception as e:
+        return ai_fail(e)
+
+TRACK_HINT = {
+    "coding": "تعليم برمجة عملي: اشرح المفهوم ثم مثال كود قصير وصحيح مع شرح كل سطر، ثم تمرين صغير.",
+    "free": "كورس تعليمي عام للمتعلم الحر: محتوى منظم من الأساسيات إلى الإتقان.",
+    "islamic": "تعليم إسلامي: اعتمد على أصول معروفة وأقوال مشهورة، ولا تفتِ في المسائل الخلافية الدقيقة، ونبّه للرجوع لأهل العلم.",
+}
+
+@app.post("/api/learn/outline")
+def learn_outline():
+    d = request.get_json(silent=True) or {}
+    track = str(d.get("track", "free")); topic = str(d.get("topic", "")).strip()[:120]
+    lang = str(d.get("lang", "ar"))[:20]; level = str(d.get("level", "beginner"))[:20]
+    if not topic:
+        return jsonify(error="اختار الموضوع.", error_code="BAD_REQUEST"), 400
+    prompt = f"""
+صمّم كورس بعنوان: {topic}. المستوى: {level}. لغة المحتوى والتدريس: {lang}.
+{TRACK_HINT.get(track, TRACK_HINT['free'])}
+أخرج JSON فقط: {{"title":"...","description":"...","modules":[{{"title":"...","lessons":[{{"title":"...","summary":"سطر واحد"}}]}}]}}
+اكتب من 4 إلى 6 وحدات، وفي كل وحدة من 3 إلى 5 دروس، بترتيب تعليمي منطقي من الأساسيات للمتقدم.
+"""
+    try:
+        data = ai_json(prompt, max_tokens=6000)
+        mods = []
+        for m in data.get("modules", []) or []:
+            ls = [{"title": str(l.get("title", ""))[:140], "summary": str(l.get("summary", ""))[:240]} for l in (m.get("lessons") or []) if isinstance(l, dict) and l.get("title")]
+            if m.get("title") and ls:
+                mods.append({"title": str(m["title"])[:140], "lessons": ls[:8]})
+        if not mods:
+            raise ValueError("لم يتم إنشاء كورس")
+        return jsonify(title=str(data.get("title", topic))[:140], description=str(data.get("description", ""))[:500], modules=mods)
+    except Exception as e:
+        return ai_fail(e)
+
+@app.post("/api/learn/lesson")
+def learn_lesson():
+    d = request.get_json(silent=True) or {}
+    track = str(d.get("track", "free")); topic = str(d.get("topic", "")).strip()[:120]
+    lesson = str(d.get("lesson", "")).strip()[:160]; module = str(d.get("module", "")).strip()[:140]
+    lang = str(d.get("lang", "ar"))[:20]; level = str(d.get("level", "beginner"))[:20]
+    code_lang = str(d.get("code_lang", ""))[:20]
+    if not lesson:
+        return jsonify(error="اختار الدرس.", error_code="BAD_REQUEST"), 400
+    prompt = f"""
+اكتب درساً كاملاً ضمن كورس: {topic} — الوحدة: {module} — الدرس: {lesson}. المستوى: {level}. لغة التدريس: {lang}.
+{TRACK_HINT.get(track, TRACK_HINT['free'])} {('لغة البرمجة: ' + code_lang) if code_lang else ''}
+اجعل الشرح عميقاً ومفصلاً وغير مختصر، بأمثلة صحيحة. لا تضع أي كود غير صحيح.
+أخرج JSON فقط:
+{{"title":"...","objectives":["..."],"sections":[{{"heading":"...","text":"شرح مفصل","bullets":["..."],"code":{{"lang":"python|javascript|html|css|java|cpp|sql|bash|text","code":"..."}},"output":"ناتج الكود إن وجد"}}],"practice":{{"prompt":"تمرين","starter_code":"","hint":""}},"key_points":["..."],"quiz":[{{"question":"...","options":["أ","ب","ج","د"],"correct_index":0,"explanation":"..."}}]}}
+اكتب 4 إلى 6 أقسام و3 أسئلة في quiz. حقل code اختياري داخل القسم (احذفه إن لم يلزم).
+"""
+    try:
+        data = ai_json(prompt, max_tokens=12000)
+        if not isinstance(data.get("sections"), list) or not data["sections"]:
+            raise ValueError("درس غير مكتمل")
+        data["quiz"] = [q for q in (data.get("quiz") or []) if isinstance(q, dict) and len(q.get("options", [])) == 4 and q.get("correct_index") in (0, 1, 2, 3)]
+        data.setdefault("objectives", []); data.setdefault("key_points", []); data.setdefault("practice", {})
+        return jsonify(data)
+    except Exception as e:
+        return ai_fail(e)
+
+@app.post("/api/learn/test")
+def learn_test():
+    """Mastery test: the client requires >=80% before unlocking the next level / certificate."""
+    d = request.get_json(silent=True) or {}
+    topic = str(d.get("topic", "")).strip()[:120]; scope = str(d.get("scope", "")).strip()[:600]
+    lang = str(d.get("lang", "ar"))[:20]
+    try:
+        count = max(5, min(int(d.get("count", 10) or 10), 20))
+    except (TypeError, ValueError):
+        count = 10
+    if not topic:
+        return jsonify(error="اختار الكورس.", error_code="BAD_REQUEST"), 400
+    prompt = f"""
+اختبار إتقان في كورس: {topic}. المطلوب تغطية: {scope or 'كل ما سبق'}. لغة الأسئلة: {lang}.
+اكتب {count} سؤال اختيار من متعدد (4 اختيارات، إجابة واحدة صحيحة) متدرجة الصعوبة، تقيس الفهم والتطبيق وليس الحفظ فقط، بدون أسئلة مبهمة.
+أخرج JSON فقط: {{"title":"...","questions":[{{"question":"...","options":["أ","ب","ج","د"],"correct_index":0,"explanation":"..."}}]}}
+"""
+    try:
+        data = ai_json(prompt, max_tokens=8000)
+        qs = [q for q in (data.get("questions") or []) if isinstance(q, dict) and len(q.get("options", [])) == 4 and q.get("correct_index") in (0, 1, 2, 3)]
+        if len(qs) < 5:
+            raise ValueError("اختبار غير مكتمل")
+        return jsonify(title=str(data.get("title", topic))[:140], questions=qs[:count])
+    except Exception as e:
+        return ai_fail(e)
+
+# ---------- natural teacher voice: Gemini text-to-speech (same API key, with cache) ----------
+TTS_MODELS = [m for m in [os.getenv("GEMINI_TTS_MODEL", "").strip(), "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"] if m]
+TTS_VOICES = {"Zephyr","Puck","Charon","Kore","Fenrir","Leda","Orus","Aoede","Callirrhoe","Autonoe","Enceladus","Iapetus","Umbriel","Algieba","Despina","Erinome","Algenib","Rasalgethi","Laomedeia","Achernar","Alnilam","Schedar","Gacrux","Pulcherrima","Achird","Zubenelgenubi","Vindemiatrix","Sadachbia","Sadaltager","Sulafat"}
+TTS_DIR = DATA_DIR / "tts_cache"
+_tts_lock = threading.Lock()
+
+def tts_clean(text):
+    t = re.sub(r"[*_`#>]+", " ", str(text or ""))
+    t = re.sub(r"https?://\S+", " ", t)
+    return re.sub(r"\s+", " ", t).strip()[:700]
+
+def tts_synthesize(text, voice, style, lang_code="ar-EG"):
+    if not API_KEY:
+        raise RuntimeError("مفتاح Gemini غير مضاف بعد.")
+    last = None
+    models = [remote_cfg("tts_model")] + TTS_MODELS if remote_cfg("tts_model") else TTS_MODELS
+    for model in models:
+        for with_lang in (True, False):
+            speech = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}
+            if with_lang:
+                speech["languageCode"] = lang_code
+            payload = {"contents": [{"parts": [{"text": f"{style}: {text}" if style else text}]}],
+                       "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": speech}}
+            try:
+                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                  params={"key": API_KEY}, json=payload, timeout=60)
+            except requests.exceptions.Timeout:
+                raise RuntimeError("انتهت مهلة الاتصال بخدمة الصوت.")
+            except requests.exceptions.RequestException:
+                raise RuntimeError("تعذر الاتصال بخدمة الصوت.")
+            if r.status_code == 200:
+                try:
+                    parts = r.json()["candidates"][0]["content"]["parts"]
+                    b64 = next(p["inlineData"]["data"] for p in parts if "inlineData" in p)
+                    pcm = base64.b64decode(b64)
+                    buf = io.BytesIO()
+                    with wave.open(buf, "wb") as w:
+                        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(pcm)
+                    return buf.getvalue()
+                except Exception as e:
+                    last = f"رد صوت غير مفهوم ({type(e).__name__})"
+                    continue
+            try:
+                last = str(r.json().get("error", {}).get("message", r.text))[:300]
+            except Exception:
+                last = r.text[:300]
+            if r.status_code in (429, 500, 503):
+                raise RuntimeError(f"خطأ من خدمة الذكاء الاصطناعي: {r.status_code} {last}")
+            if r.status_code in (401, 403):
+                raise RuntimeError("مفتاح gemini غير مقبول: 403")
+            # 400/404: try next variant (without languageCode / next model)
+    raise RuntimeError(f"خطأ من خدمة الصوت: {last}")
+
+@app.get("/api/tts/status")
+def tts_status():
+    return jsonify(ok=True, available=bool(API_KEY), models=TTS_MODELS[:2])
+
+@app.post("/api/tts")
+def tts_api():
+    d = request.get_json(silent=True) or {}
+    text = tts_clean(d.get("text"))
+    if not text:
+        return jsonify(error="مفيش نص للقراءة.", error_code="BAD_REQUEST"), 400
+    voice = str(d.get("voice", "Kore"))
+    if voice not in TTS_VOICES:
+        voice = "Kore"
+    style = str(d.get("style", "Say in a clear, friendly Egyptian Arabic accent like an excellent school teacher"))[:160]
+    lang_code = "en-US" if g.ui_lang == "en" and d.get("lang") == "en" else "ar-EG"
+    key = hashlib.sha1(f"{voice}|{style}|{lang_code}|{text}".encode("utf-8")).hexdigest()
+    path = TTS_DIR / f"{key}.wav"
+    try:
+        if path.exists():
+            return Response(path.read_bytes(), mimetype="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+        wav = tts_synthesize(text, voice, style, lang_code)
+    except Exception as e:
+        return ai_fail(e)
+    try:
+        with _tts_lock:
+            TTS_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(wav)
+            files = sorted(TTS_DIR.glob("*.wav"), key=lambda f: f.stat().st_mtime)
+            for old in files[:-250]:
+                old.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return Response(wav, mimetype="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+
+@app.get("/api/config")
+def public_config():
+    return jsonify(ok=True, notice=remote_cfg("notice"), notice_en=remote_cfg("notice_en"),
+                   feedback=bool(remote_cfg("feedback_url")), version=APP_VERSION, version_code=APP_VERSION_CODE)
 
 @app.post("/api/lesson/checkpoint")
 def lesson_checkpoint():

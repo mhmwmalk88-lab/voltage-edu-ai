@@ -55,6 +55,10 @@ import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import androidx.core.content.FileProvider;
+import android.content.ContentValues;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.webkit.GeolocationPermissions;
 
 public class MainActivity extends Activity {
 
@@ -67,6 +71,9 @@ public class MainActivity extends Activity {
 
     private static final int FILE_CHOOSER_REQUEST = 7314;
     private ValueCallback<Uri[]> pendingFileCallback;
+    private Uri captureUri;
+    private String pendingGeoOrigin;
+    private GeolocationPermissions.Callback pendingGeoCallback;
 
     private WebView webView;
     private TextToSpeech tts;
@@ -142,7 +149,7 @@ public class MainActivity extends Activity {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER);
-        layout.setBackgroundColor(Color.rgb(7, 18, 37));
+        layout.setBackgroundColor(Color.BLACK);
 
         android.widget.ImageView logo = new android.widget.ImageView(this);
         logo.setImageResource(R.drawable.voltage_logo);
@@ -156,13 +163,13 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("VOLTAGE EDU AI");
-        title.setTextColor(Color.rgb(0, 229, 255));
+        title.setTextColor(Color.WHITE);
         title.setTextSize(27);
         title.setTypeface(Typeface.DEFAULT_BOLD);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("YOUR SMART LEARNING EXPERIENCE");
-        subtitle.setTextColor(Color.LTGRAY);
+        subtitle.setText("LEARN WITHOUT LIMITS");
+        subtitle.setTextColor(Color.GRAY);
         subtitle.setTextSize(11);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setPadding(0, 12, 0, 25);
@@ -185,6 +192,8 @@ public class MainActivity extends Activity {
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
         webView.getSettings().setDatabaseEnabled(true);
+        webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        webView.getSettings().setGeolocationEnabled(true);
 
         webView.addJavascriptInterface(new AndroidBridge(), "VoltageAndroid");
 
@@ -201,18 +210,46 @@ public class MainActivity extends Activity {
                 }
                 pendingFileCallback = filePathCallback;
 
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                pick.addCategory(Intent.CATEGORY_OPENABLE);
-                pick.setType("application/pdf");
+                String[] accept = fileChooserParams.getAcceptTypes();
+                boolean wantsImage = false;
+                if (accept != null) {
+                    for (String a : accept) {
+                        if (a != null && a.toLowerCase(Locale.ROOT).startsWith("image")) wantsImage = true;
+                    }
+                }
                 try {
-                    startActivityForResult(pick, FILE_CHOOSER_REQUEST);
+                    if (wantsImage && fileChooserParams.isCaptureEnabled()) {
+                        File photo = new File(getCacheDir(), "capture_" + System.currentTimeMillis() + ".jpg");
+                        captureUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", photo);
+                        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        cam.putExtra(MediaStore.EXTRA_OUTPUT, captureUri);
+                        cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivityForResult(cam, FILE_CHOOSER_REQUEST);
+                    } else {
+                        captureUri = null;
+                        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        pick.addCategory(Intent.CATEGORY_OPENABLE);
+                        pick.setType(wantsImage ? "image/*" : "application/pdf");
+                        startActivityForResult(pick, FILE_CHOOSER_REQUEST);
+                    }
                 } catch (Exception e) {
                     pendingFileCallback = null;
                     filePathCallback.onReceiveValue(null);
                     Toast.makeText(MainActivity.this,
-                        "تعذر فتح ملفات الجهاز. جرّب مرة تانية.", Toast.LENGTH_LONG).show();
+                        "تعذر فتح الملفات أو الكاميرا. جرّب مرة تانية.", Toast.LENGTH_LONG).show();
                 }
                 return true;
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                    callback.invoke(origin, true, false);
+                    return;
+                }
+                pendingGeoOrigin = origin;
+                pendingGeoCallback = callback;
+                requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION}, 8301);
             }
 
             @Override
@@ -267,7 +304,10 @@ public class MainActivity extends Activity {
             Uri[] results = null;
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 results = new Uri[]{data.getData()};
+            } else if (resultCode == RESULT_OK && captureUri != null) {
+                results = new Uri[]{captureUri};
             }
+            captureUri = null;
             pendingFileCallback.onReceiveValue(results);
             pendingFileCallback = null;
         }
@@ -608,6 +648,77 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void scheduleAdhan(String json) {
+            AdhanScheduler.schedule(MainActivity.this, json == null ? "" : json);
+        }
+
+        @JavascriptInterface
+        public void cancelAdhan() {
+            AdhanScheduler.cancelAll(MainActivity.this);
+            getSharedPreferences("voltage_settings", MODE_PRIVATE).edit().remove("adhan_json").apply();
+        }
+
+        @JavascriptInterface
+        public boolean canScheduleExact() {
+            if (Build.VERSION.SDK_INT < 31) return true;
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            return am != null && am.canScheduleExactAlarms();
+        }
+
+        @JavascriptInterface
+        public void requestExactAlarm() {
+            handler.post(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+                        if (am != null && !am.canScheduleExactAlarms()) {
+                            startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())));
+                            return;
+                        }
+                    }
+                    Toast.makeText(MainActivity.this, "المنبهات الدقيقة مفعّلة", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "تعذر فتح الإعداد", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openBatterySettings() {
+            handler.post(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "تعذر فتح إعداد البطارية", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void saveImageBase64(String b64, String name) {
+            try {
+                byte[] data = Base64.decode(b64, Base64.DEFAULT);
+                String fn = (name == null || name.isEmpty()) ? "voltage.png" : name.replaceAll("[^A-Za-z0-9._-]", "_");
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.Images.Media.DISPLAY_NAME, fn);
+                    v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                    v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/VOLTAGE");
+                    Uri u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                    if (u == null) throw new Exception("insert failed");
+                    java.io.OutputStream os = getContentResolver().openOutputStream(u);
+                    try { os.write(data); } finally { os.close(); }
+                } else {
+                    File dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES);
+                    FileOutputStream fo = new FileOutputStream(new File(dir, fn));
+                    try { fo.write(data); } finally { fo.close(); }
+                }
+            } catch (Exception e) {
+                handler.post(() -> Toast.makeText(MainActivity.this, "تعذر حفظ الصورة", Toast.LENGTH_SHORT).show());
+            }
+        }
+
+        @JavascriptInterface
         public void openExternal(String url) {
             handler.post(() -> {
                 try {
@@ -816,6 +927,12 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 8301) {
+            boolean ok = false;
+            for (int r : grantResults) if (r == PackageManager.PERMISSION_GRANTED) ok = true;
+            if (pendingGeoCallback != null) { pendingGeoCallback.invoke(pendingGeoOrigin, ok, false); }
+            pendingGeoCallback = null; pendingGeoOrigin = null;
+        }
         if (requestCode == 8201) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             Toast.makeText(this, granted ? "تم السماح بالإشعارات." : "الإشعارات متوقفة؛ تقدر تفعّلها لاحقًا من إعدادات الجهاز.", Toast.LENGTH_LONG).show();
@@ -833,8 +950,12 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (webView != null) {
+            webView.evaluateJavascript("(window.voltageHardwareBack?window.voltageHardwareBack():'exit')", value -> {
+                if (value != null && value.contains("exit")) {
+                    MainActivity.super.onBackPressed();
+                }
+            });
         } else {
             super.onBackPressed();
         }

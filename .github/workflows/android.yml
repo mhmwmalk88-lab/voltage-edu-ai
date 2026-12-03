@@ -18,6 +18,8 @@ on:
       - 'requirements.txt'
       - 'android-app/**'
       - '.github/workflows/android.yml'
+      - '.github/workflows/windows-desktop.yml'
+      - 'desktop_launcher.py'
       - 'branding/**'
       - 'static/**'
       - 'RELEASE_NOTES_AR.txt'

@@ -1,0 +1,148 @@
+name: Build VOLTAGE EDU AI Windows Desktop
+
+on:
+  workflow_run:
+    workflows: ["Build & Release VOLTAGE EDU AI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-windows:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout exact Android release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download Android build and update manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: VOLTAGE-EDU-AI-Android
+          path: android-release
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Install desktop dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install PySide6 PyInstaller
+
+      - name: Build standalone Windows EXE
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name VOLTAGE_EDU_AI `
+            --hidden-import app `
+            --add-data "static;static" `
+            --add-data "branding;branding" `
+            --collect-all PySide6 `
+            --collect-all shiboken6 `
+            --collect-all flask `
+            --collect-all werkzeug `
+            --collect-all requests `
+            --collect-all dotenv `
+            --collect-all pypdf `
+            desktop_launcher.py
+
+          if (!(Test-Path "dist/VOLTAGE_EDU_AI.exe")) {
+            throw "Windows EXE was not created."
+          }
+
+      - name: Prepare website release package
+        shell: pwsh
+        env:
+          GH_REPOSITORY: ${{ github.repository }}
+        run: |
+          $package = "dist/VOLTAGE_EDU_AI_RELEASE"
+          New-Item -ItemType Directory -Force $package | Out-Null
+
+          Copy-Item "dist/VOLTAGE_EDU_AI.exe" "$package/VOLTAGE_EDU_AI.exe"
+          Copy-Item "android-release/VOLTAGE-EDU-AI.apk" "$package/VOLTAGE_EDU_AI.apk"
+          Copy-Item "android-release/update.json" "$package/update.json"
+          Copy-Item "branding/voltage-logo.png" "$package/voltage-logo.png"
+
+          $version = (Select-String -Path "app.py" -Pattern '^APP_VERSION = "([^"]+)"').Matches.Groups[1].Value
+          $tag = "v$version"
+          $env:RELEASE_TAG = $tag
+          $env:APK_FILE = "$package/VOLTAGE_EDU_AI.apk"
+          $env:MANIFEST_FILE = "$package/update.json"
+
+          @'
+          import os, json, hashlib
+          apk = os.environ["APK_FILE"]
+          manifest = os.environ["MANIFEST_FILE"]
+          repo = os.environ["GH_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          data = open(apk, "rb").read()
+          obj = json.load(open(manifest, encoding="utf-8"))
+          obj["apk_url"] = f"https://github.com/{repo}/releases/download/{tag}/VOLTAGE_EDU_AI.apk"
+          obj["sha256"] = hashlib.sha256(data).hexdigest()
+          obj["size_bytes"] = len(data)
+          with open(manifest, "w", encoding="utf-8") as f:
+              json.dump(obj, f, ensure_ascii=False, indent=2)
+          '@ | python -
+
+          @'
+          VOLTAGE EDU AI - RELEASE PACKAGE
+
+          Windows:
+          Run VOLTAGE_EDU_AI.exe.
+          No separate Python installation is required.
+
+          Android:
+          Install VOLTAGE_EDU_AI.apk.
+
+          Updates:
+          update.json contains the Android update information.
+
+          User data:
+          Windows data is stored under:
+          %LOCALAPPDATA%\VOLTAGE EDU AI
+
+          Keep this folder when updating the Windows application.
+          '@ | Set-Content "$package/README.txt" -Encoding UTF8
+
+          Compress-Archive -Path "$package/*" `
+            -DestinationPath "dist/VOLTAGE_EDU_AI_RELEASE.zip" -Force
+
+          if (!(Test-Path "dist/VOLTAGE_EDU_AI_RELEASE.zip")) {
+            throw "Release ZIP was not created."
+          }
+
+      - name: Upload website package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VOLTAGE-EDU-AI-Windows-and-Website
+          path: |
+            dist/VOLTAGE_EDU_AI.exe
+            dist/VOLTAGE_EDU_AI_RELEASE.zip
+            dist/VOLTAGE_EDU_AI_RELEASE/
+          if-no-files-found: error
+
+      - name: Publish Windows EXE and website ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Select-String -Path "app.py" -Pattern '^APP_VERSION = "([^"]+)"').Matches.Groups[1].Value
+          $tag = "v$version"
+
+          gh release upload $tag `
+            "dist/VOLTAGE_EDU_AI.exe" `
+            "dist/VOLTAGE_EDU_AI_RELEASE.zip" `
+            "dist/VOLTAGE_EDU_AI_RELEASE/VOLTAGE_EDU_AI.apk" `
+            "dist/VOLTAGE_EDU_AI_RELEASE/update.json" `
+            --clobber
