@@ -29,19 +29,45 @@ function askNotifications() {
   });
 }
 async function checkUpdates(interactive) {
-  const m = V.modal(`<div class="kicker">${L("التحديثات", "UPDATES")}</div><h2>${L("بنشوف التحديثات", "Checking for updates")}</h2><div class="spin"></div><p class="sub" id="uMsg" style="text-align:center">…</p>`, {close: false});
-  await sleep(600); let st = null; try { st = await V.api("/api/update/check"); } catch (e) {}
-  if (st && st.update_available) {
-    const inc = V.store.get("v_incidents", []).length > 0;
-    await new Promise(res => {
-      m.box.innerHTML = `<div class="kicker">${L("تحديث جديد", "NEW VERSION")}</div><h2>${esc(st.version)}</h2><p class="sub">${esc(st.notes || "")}</p>${inc ? `<div class="note">${L("التحديث ده فيه إصلاح للمشكلة اللي حصلت.", "This update fixes the problem you hit.")}</div>` : ""}<div id="uProg"></div><div class="stack" style="margin-top:16px"><button class="btn block" id="uGo">${L("حمّل وثبّت التحديث", "Download & install")}</button><button class="btn line block" id="uLater">${L("بعدين", "Later")}</button></div>`;
-      window.onVoltageUpdateProgress = (p, msg) => { const e = $("#uProg", m.box); if (e) e.innerHTML = `<div class="prog"><i style="width:${p}%"></i></div><p class="small mut">${esc(msg)}</p>`; };
-      window.onVoltageUpdateFinished = (ok, msg) => { const e = $("#uProg", m.box); if (e) e.innerHTML = `<p class="small">${esc(msg)}</p>`; if (!ok) $("#uGo", m.box).disabled = false; };
-      $("#uGo", m.box).onclick = () => { $("#uGo", m.box).disabled = true; try { if (V.A && V.A.downloadAndInstall) V.A.downloadAndInstall(st.apk_url, st.sha256, st.size_bytes); else window.open(st.apk_url, "_blank"); } catch (e) {} };
-      $("#uLater", m.box).onclick = res;
-    });
-  } else { $("#uMsg", m.box).textContent = st && st.ok ? L("إنت على أحدث نسخة", "You are on the latest version") : (interactive ? L("مقدرتش أتحقق، اتأكد من النت", "Could not check — check your internet") : L("مفيش تحديثات", "No updates")); await sleep(interactive ? 1200 : 500); }
-  m.close();
+  const m = V.modal(`<div class="kicker">${L("التحديثات", "UPDATES")}</div><h2>${L("بنفحص التحديثات", "Checking for updates")}</h2><div class="spin"></div><p class="sub" id="uMsg" style="text-align:center">…</p>`, {close: false});
+  await sleep(350);
+  let apk = null, style = null;
+  try { apk = await V.api("/api/update/check"); } catch (e) {}
+  try { style = await V.api("/api/style/check"); } catch (e) {}
+  const hasApk = !!(apk && apk.update_available);
+  const hasStyle = !!(style && style.update_available);
+  if (!hasApk && !hasStyle) {
+    const good = !!((apk && apk.ok) || (style && style.ok));
+    m.box.innerHTML = `<div class="kicker">${L("التحديثات", "UPDATES")}</div><h2>${L("كل حاجة محدثة", "Everything is up to date")}</h2><p class="sub">${good ? L("مفيش تحديثات جديدة حاليًا.", "No new updates right now.") : (interactive ? L("مقدرتش أتحقق من التحديثات. اتأكد من الإنترنت وحاول تاني.", "Could not check for updates. Check your connection and try again.") : L("مفيش تحديثات متاحة حاليًا.", "No updates are available right now."))}</p><button class="btn block" id="uDone">${L("تمام", "Done")}</button>`;
+    $("#uDone", m.box).onclick = () => m.close();
+    if (!interactive) await sleep(850);
+    return;
+  }
+  const inc = V.store.get("v_incidents", []).length > 0;
+  m.box.innerHTML = `<div class="kicker">${L("التحديثات", "UPDATES")}</div><h2>${L("فيه حاجات جديدة", "New updates available")}</h2>
+    ${hasStyle ? `<div class="box" style="margin:14px 0"><b>${L("تحديث شكل التطبيق", "App design update")}</b><p class="sub">${esc(style.notes || L("تحسينات في الواجهة والحركات والألوان.", "Interface, motion and color improvements."))}</p><p class="small mut">${L("التصميم", "Design")} ${esc(style.version)} · ${(style.size_bytes / 1024).toFixed(0)} KB</p><button class="btn block" id="uStyle">${L("طبّق تحديث التصميم", "Apply design update")}</button></div>` : ""}
+    ${hasApk ? `<div class="box" style="margin:14px 0"><b>${L("تحديث البرنامج", "App update")}</b><p class="sub">${esc(apk.notes || "")}</p><p class="small mut">${esc(apk.version)} · ${(apk.size_bytes / 1024 / 1024).toFixed(1)} MB</p><div id="uProg"></div><button class="btn block" id="uGo">${L("حمّل وثبّت التحديث", "Download & install")}</button></div>` : ""}
+    ${inc && hasApk ? `<div class="note">${L("التحديث ده فيه إصلاح للمشكلة اللي حصلت.", "This update fixes the problem you hit.")}</div>` : ""}
+    <button class="btn line block" id="uLater" style="margin-top:12px">${L("بعدين", "Later")}</button>`;
+  if (hasStyle) {
+    $("#uStyle", m.box).onclick = async () => {
+      const b = $("#uStyle", m.box); b.disabled = true; b.textContent = L("جاري تطبيق التصميم...", "Applying design...");
+      try {
+        const r = await V.api("/api/style/apply", {});
+        if (!r.ok) throw new Error(r.message || "Apply failed");
+        const old = document.querySelector('link[href*="/api/style/current.css"]');
+        if (old) old.href = "/api/style/current.css?v=" + Date.now();
+        b.textContent = L("تم تطبيق التصميم بنجاح", "Design updated successfully");
+        V.toast(L("اتحدّث شكل البرنامج من غير تنزيل APK", "App design updated without downloading an APK"), 3500);
+      } catch (e) { b.disabled = false; b.textContent = L("حاول تطبيق التصميم تاني", "Retry design update"); V.toast(e.message || "Update failed"); }
+    };
+  }
+  if (hasApk) {
+    window.onVoltageUpdateProgress = (p, msg) => { const e = $("#uProg", m.box); if (e) e.innerHTML = `<div class="prog"><i style="width:${p}%"></i></div><p class="small mut">${esc(msg)}</p>`; };
+    window.onVoltageUpdateFinished = (ok, msg) => { const e = $("#uProg", m.box); if (e) e.innerHTML = `<p class="small">${esc(msg)}</p>`; if (!ok && $("#uGo", m.box)) $("#uGo", m.box).disabled = false; };
+    $("#uGo", m.box).onclick = () => { $("#uGo", m.box).disabled = true; try { if (V.A && V.A.downloadAndInstall) V.A.downloadAndInstall(apk.apk_url, apk.sha256, apk.size_bytes); else window.open(apk.apk_url, "_blank"); } catch (e) { $("#uGo", m.box).disabled = false; } };
+  }
+  $("#uLater", m.box).onclick = () => m.close();
 }
 async function checkFixed() {
   const inc = V.store.get("v_incidents", []); if (!inc.length) return;

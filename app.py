@@ -28,8 +28,16 @@ APP_VERSION_CODE = 11
 # Default OTA channel: the update.json published with every GitHub Release (see .github/workflows/android.yml).
 DEFAULT_UPDATE_MANIFEST_URL = "https://github.com/mhmwmalk88-lab/voltage-edu-ai/releases/latest/download/update.json"
 UPDATE_MANIFEST_URL = os.getenv("VOLTAGE_UPDATE_MANIFEST_URL", DEFAULT_UPDATE_MANIFEST_URL).strip()
+# CSS-only OTA channel. Publish ota/style-update.json and ota/v1.css in the GitHub main branch.
+DEFAULT_STYLE_MANIFEST_URL = "https://raw.githubusercontent.com/mhmwmalk88-lab/voltage-edu-ai/main/ota/style-update.json"
+STYLE_MANIFEST_URL = os.getenv("VOLTAGE_STYLE_MANIFEST_URL", DEFAULT_STYLE_MANIFEST_URL).strip()
 DATA_DIR = Path(os.getenv("VOLTAGE_DATA_DIR", str(ROOT))).expanduser()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+STYLE_DIR = DATA_DIR / "style_ota"
+STYLE_DIR.mkdir(parents=True, exist_ok=True)
+STYLE_ACTIVE_PATH = STYLE_DIR / "active.css"
+STYLE_PENDING_PATH = STYLE_DIR / "pending.css"
+STYLE_VERSION_PATH = STYLE_DIR / "version.txt"
 if not API_KEY:
     try:
         API_KEY = (DATA_DIR / ".voltage_key").read_text(encoding="utf-8").strip()
@@ -422,6 +430,85 @@ def check_update_manifest():
     except Exception:
         return jsonify(ok=False, configured=True,
                        message="مش قادرين نتحقق من التحديث دلوقتي. اتأكد من اتصال الإنترنت وحاول تاني.", user_message="مش قادرين نتحقق من التحديث دلوقتي. اتأكد من اتصال الإنترنت وحاول تاني."), 502
+
+
+@app.get("/api/style/check")
+def check_style_update():
+    """Check and securely stage a CSS-only update; never modifies the APK."""
+    try:
+        if not STYLE_MANIFEST_URL.startswith("https://"):
+            return jsonify(ok=False, configured=False, update_available=False,
+                           message="قناة تحديث التصميم غير متصلة."), 200
+        mr = requests.get(STYLE_MANIFEST_URL, timeout=(5, 12), headers={"Accept": "application/json"})
+        mr.raise_for_status()
+        if not str(mr.url).startswith("https://"):
+            raise ValueError("رابط ملف تحديث التصميم غير آمن.")
+        manifest = mr.json()
+        version = str(manifest.get("version", "")).strip()[:32]
+        version_code = int(manifest.get("version_code", 0))
+        css_url = str(manifest.get("css_url", "")).strip()
+        sha256 = str(manifest.get("sha256", "")).strip().lower()
+        size_bytes = int(manifest.get("size_bytes", 0))
+        notes = str(manifest.get("notes", "تحسينات جديدة للتصميم"))[:500]
+        current_code = 1
+        try:
+            current_code = int(STYLE_VERSION_PATH.read_text(encoding="utf-8").strip())
+        except Exception:
+            pass
+        if not version or version_code < 1 or not css_url.startswith("https://"):
+            raise ValueError("بيانات تحديث التصميم ناقصة.")
+        if not re.fullmatch(r"[a-f0-9]{64}", sha256):
+            raise ValueError("بصمة ملف التصميم غير صحيحة.")
+        if size_bytes < 1 or size_bytes > 2 * 1024 * 1024:
+            raise ValueError("حجم ملف CSS غير مقبول.")
+        available = version_code > current_code
+        if available:
+            cr = requests.get(css_url, timeout=(5, 20), headers={"Accept": "text/css"})
+            cr.raise_for_status()
+            if not str(cr.url).startswith("https://"):
+                raise ValueError("رابط CSS النهائي غير آمن.")
+            content = cr.content
+            if len(content) != size_bytes or hashlib.sha256(content).hexdigest() != sha256:
+                raise ValueError("ملف التصميم لم يجتز فحص السلامة.")
+            # Basic content guard: this endpoint accepts CSS only, not HTML or scripts.
+            if b"<html" in content[:512].lower() or b"<script" in content[:2048].lower():
+                raise ValueError("محتوى ملف التصميم غير صالح.")
+            STYLE_PENDING_PATH.write_bytes(content)
+        return jsonify(ok=True, configured=True, update_available=available,
+                       current_version_code=current_code, version=version,
+                       version_code=version_code, size_bytes=size_bytes, notes=notes)
+    except Exception:
+        return jsonify(ok=False, configured=True, update_available=False,
+                       message="مش قادرين نتحقق من تحديث التصميم دلوقتي. حاول تاني."), 200
+
+
+@app.post("/api/style/apply")
+def apply_style_update():
+    if not STYLE_PENDING_PATH.is_file():
+        return jsonify(ok=False, message="مفيش تحديث تصميم جاهز للتطبيق."), 404
+    try:
+        # Re-read the manifest version only after the CSS passed SHA-256 validation.
+        mr = requests.get(STYLE_MANIFEST_URL, timeout=(5, 12), headers={"Accept": "application/json"})
+        mr.raise_for_status()
+        manifest = mr.json()
+        version_code = int(manifest.get("version_code", 0))
+        if version_code < 2:
+            raise ValueError("رقم إصدار التصميم غير صالح.")
+        STYLE_PENDING_PATH.replace(STYLE_ACTIVE_PATH)
+        STYLE_VERSION_PATH.write_text(str(version_code), encoding="utf-8")
+        return jsonify(ok=True, version_code=version_code)
+    except Exception:
+        return jsonify(ok=False, message="تعذر تطبيق تحديث التصميم."), 500
+
+
+@app.get("/api/style/current.css")
+def current_style_css():
+    path = STYLE_ACTIVE_PATH if STYLE_ACTIVE_PATH.is_file() else ROOT / "static" / "v1" / "v1.css"
+    try:
+        return Response(path.read_bytes(), mimetype="text/css",
+                        headers={"Cache-Control": "no-store, max-age=0"})
+    except Exception:
+        return Response("/* stylesheet unavailable */", mimetype="text/css", status=500)
 
 
 @app.get("/")
