@@ -4,7 +4,7 @@ VOLTAGE EDU AI - Single-file Android-friendly Flask app
 Run: python app.py
 Requires a Gemini API key in .env (never put the key in frontend code).
 """
-import os, json, re, sqlite3, uuid, time, hashlib, threading, base64, wave, io
+import os, json, re, sqlite3, uuid, time, hashlib, threading, base64, wave, io, zipfile, shutil, tempfile, stat
 from pathlib import Path
 from datetime import datetime
 from flask import Flask, request, jsonify, render_template_string, send_from_directory, g, Response
@@ -38,6 +38,14 @@ STYLE_DIR.mkdir(parents=True, exist_ok=True)
 STYLE_ACTIVE_PATH = STYLE_DIR / "active.css"
 STYLE_PENDING_PATH = STYLE_DIR / "pending.css"
 STYLE_VERSION_PATH = STYLE_DIR / "version.txt"
+FULL_OTA_MANIFEST_URL = "https://raw.githubusercontent.com/mhmwmalk88-lab/voltage-edu-ai/main/ota/update.json"
+FULL_OTA_DIR = DATA_DIR / "full_ota"
+FULL_OTA_DIR.mkdir(parents=True, exist_ok=True)
+FULL_OTA_PENDING = FULL_OTA_DIR / "pending.zip"
+FULL_OTA_VERSION = FULL_OTA_DIR / "version.txt"
+FULL_OTA_BACKUPS = FULL_OTA_DIR / "backups"
+FULL_OTA_BACKUPS.mkdir(parents=True, exist_ok=True)
+
 if not API_KEY:
     try:
         API_KEY = (DATA_DIR / ".voltage_key").read_text(encoding="utf-8").strip()
@@ -48,7 +56,7 @@ DB_PATH = DATA_DIR / "voltage_edu.db"
 UPLOAD_DIR = DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 35 * 1024 * 1024
 
 # VOLTAGE EDU AI v4: no student-visible or persistent diagnostic logs.
@@ -503,7 +511,8 @@ def apply_style_update():
 
 @app.get("/api/style/current.css")
 def current_style_css():
-    path = STYLE_ACTIVE_PATH if STYLE_ACTIVE_PATH.is_file() else ROOT / "static" / "v1" / "v1.css"
+    ota_css = DATA_DIR / "ota_static" / "v1" / "v1.css"
+    path = ota_css if ota_css.is_file() else (STYLE_ACTIVE_PATH if STYLE_ACTIVE_PATH.is_file() else ROOT / "static" / "v1" / "v1.css")
     try:
         return Response(path.read_bytes(), mimetype="text/css",
                         headers={"Cache-Control": "no-store, max-age=0"})
@@ -511,9 +520,160 @@ def current_style_css():
         return Response("/* stylesheet unavailable */", mimetype="text/css", status=500)
 
 
+
+
+@app.get("/api/ota/check")
+def full_ota_check():
+    try:
+        r = requests.get(FULL_OTA_MANIFEST_URL, timeout=(5, 15))
+        r.raise_for_status()
+        if not str(r.url).startswith("https://"):
+            raise ValueError("Manifest URL must use HTTPS.")
+        m = r.json()
+        version = str(m.get("version", "")).strip()[:40]
+        code = int(m.get("version_code", 0))
+        url = str(m.get("bundle_url", "")).strip()
+        digest = str(m.get("sha256", "")).strip().lower()
+        size = int(m.get("size_bytes", 0))
+        if not version or code < 1 or not url.startswith("https://"):
+            raise ValueError("Invalid OTA manifest.")
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("Invalid SHA-256.")
+        if size < 1 or size > 120 * 1024 * 1024:
+            raise ValueError("Invalid OTA bundle size.")
+        current = 0
+        try:
+            current = int(FULL_OTA_VERSION.read_text(encoding="utf-8").strip())
+        except Exception:
+            pass
+        available = code > current
+        if available:
+            bundle = requests.get(url, timeout=(10, 60))
+            bundle.raise_for_status()
+            if not str(bundle.url).startswith("https://"):
+                raise ValueError("Bundle URL must use HTTPS.")
+            content = bundle.content
+            if len(content) != size or hashlib.sha256(content).hexdigest() != digest:
+                raise ValueError("OTA bundle integrity check failed.")
+            if not zipfile.is_zipfile(io.BytesIO(content)):
+                raise ValueError("OTA bundle is not a valid ZIP.")
+            FULL_OTA_PENDING.write_bytes(content)
+        return jsonify(ok=True, update_available=available,
+                       current_version_code=current, version=version,
+                       version_code=code, size_bytes=size,
+                       notes=str(m.get("notes", ""))[:1000])
+    except Exception:
+        return jsonify(ok=False, update_available=False,
+                       message="تعذر التحقق من تحديث الملفات حاليًا."), 200
+
+
+@app.post("/api/ota/apply")
+def full_ota_apply():
+    if not FULL_OTA_PENDING.is_file():
+        return jsonify(ok=False, message="مفيش تحديث جاهز للتطبيق."), 404
+    stage = Path(tempfile.mkdtemp(prefix="ota_stage_", dir=str(FULL_OTA_DIR)))
+    changed = []
+    saved = {}
+    try:
+        mr = requests.get(FULL_OTA_MANIFEST_URL, timeout=(5, 15))
+        mr.raise_for_status()
+        if not str(mr.url).startswith("https://"):
+            raise ValueError("Manifest URL must use HTTPS.")
+        manifest = mr.json()
+        code = int(manifest.get("version_code", 0))
+        digest = str(manifest.get("sha256", "")).strip().lower()
+        expected_size = int(manifest.get("size_bytes", 0))
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("Invalid OTA SHA-256.")
+        if expected_size < 1 or expected_size > 120 * 1024 * 1024:
+            raise ValueError("Invalid OTA size.")
+        pending_data = FULL_OTA_PENDING.read_bytes()
+        if len(pending_data) != expected_size:
+            raise ValueError("Pending OTA size mismatch.")
+        if hashlib.sha256(pending_data).hexdigest() != digest:
+            raise ValueError("Pending OTA SHA-256 mismatch.")
+        if not zipfile.is_zipfile(io.BytesIO(pending_data)):
+            raise ValueError("Pending OTA is not a valid ZIP.")
+        if code < 1:
+            raise ValueError("Invalid version code.")
+
+        with zipfile.ZipFile(FULL_OTA_PENDING, "r") as z:
+            total = 0
+            entries = []
+            for info in z.infolist():
+                name = info.filename
+                if info.is_dir():
+                    continue
+                p = Path(name)
+                if p.is_absolute() or ".." in p.parts or "\\" in name:
+                    raise ValueError("Unsafe archive path.")
+                if not name.startswith("static/v1/"):
+                    raise ValueError("Only static/v1 files are allowed in this OTA.")
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                    raise ValueError("Symbolic links are not allowed.")
+                total += info.file_size
+                if total > 300 * 1024 * 1024:
+                    raise ValueError("OTA expands beyond the allowed size.")
+                entries.append(info)
+
+            for info in entries:
+                target = DATA_DIR / "ota_static" / Path(info.filename).relative_to("static")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = z.read(info)
+                staged = stage / info.filename
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(data)
+
+        backup_dir = FULL_OTA_BACKUPS / str(code)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        for staged in stage.rglob("*"):
+            if not staged.is_file():
+                continue
+            rel = staged.relative_to(stage)
+            target = DATA_DIR / "ota_static" / Path(rel).relative_to("static")
+            old = backup_dir / rel
+            if target.exists():
+                old.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, old)
+                saved[str(rel)] = True
+            else:
+                saved[str(rel)] = False
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(staged, target)
+            changed.append((target, old, str(rel)))
+
+        if any(rel == "static/v1/v1.css" for _, _, rel in changed):
+            STYLE_ACTIVE_PATH.unlink(missing_ok=True)
+        FULL_OTA_VERSION.write_text(str(code), encoding="utf-8")
+        FULL_OTA_PENDING.unlink(missing_ok=True)
+        return jsonify(ok=True, version_code=code, files=len(changed))
+    except Exception:
+        for target, old, rel in reversed(changed):
+            try:
+                if saved.get(rel) and old.exists():
+                    shutil.copy2(old, target)
+                else:
+                    target.unlink(missing_ok=True)
+            except Exception:
+                pass
+        return jsonify(ok=False, message="فشل تطبيق التحديث وتمت محاولة استرجاع الملفات السابقة."), 500
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+@app.get("/static/<path:filename>")
+def ota_static_files(filename):
+    override_root = DATA_DIR / "ota_static"
+    override_file = override_root / filename
+    if override_file.is_file():
+        return send_from_directory(str(override_root), filename)
+    return send_from_directory(str(ROOT / "static"), filename)
+
 @app.get("/")
 def home():
-    resp = send_from_directory(str(ROOT / "static" / "v1"), "index.html")
+    override_index = DATA_DIR / "ota_static" / "v1" / "index.html"
+    source = override_index.parent if override_index.is_file() else ROOT / "static" / "v1"
+    resp = send_from_directory(str(source), "index.html")
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

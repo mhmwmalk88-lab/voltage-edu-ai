@@ -28,6 +28,19 @@ function askNotifications() {
     $("#nNo", m.el).onclick = done;
   });
 }
+async function applyFullOta() {
+  try {
+    const info = await V.api("/api/ota/check");
+    if (!info || !info.ok || !info.update_available) return;
+    const result = await V.api("/api/ota/apply", {});
+    if (result && result.ok) {
+      V.toast(L("تم تحديث ملفات البرنامج", "App files updated"), 3000);
+      location.reload();
+    }
+  } catch (e) {
+    console.warn("Full OTA check failed");
+  }
+}
 async function checkUpdates(interactive) {
   const m = V.modal(`<div class="kicker">${L("التحديثات", "UPDATES")}</div><h2>${L("بنفحص التحديثات", "Checking for updates")}</h2><div class="spin"></div><p class="sub" id="uMsg" style="text-align:center">…</p>`, {close: false});
   await sleep(350);
@@ -197,6 +210,7 @@ async function boot() {
   addEventListener("keydown", e => { if (e.key === "Escape") V.back(); });
   try { const st = await V.api("/api/status"); V.vc = st.version_code || 0; V.ver = st.version || ""; } catch (e) {}
   try { V.cfg = await V.api("/api/config"); } catch (e) { V.cfg = {}; }
+  await applyFullOta();
   await V.playIntro();
   if (!V.store.get("v_lang_set")) await askLanguage();
   await askNotifications(); await checkUpdates(); await V.api("/api/config").then(c => V.cfg = c).catch(() => {}); await checkFixed(); await tutorial(false);
