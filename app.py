@@ -22,7 +22,9 @@ load_dotenv(ROOT / ".env")
 
 APP_NAME = "VOLTAGE EDU AI"
 API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+MODEL_FAST = os.getenv("GEMINI_MODEL_FAST", os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")).strip()
+MODEL_PRO = os.getenv("GEMINI_MODEL_PRO", "gemini-2.5-flash").strip()
+MODEL = MODEL_FAST
 APP_VERSION = "1.0.0"
 APP_VERSION_CODE = 11
 # Default OTA channel: the update.json published with every GitHub Release (see .github/workflows/android.yml).
@@ -181,6 +183,39 @@ def init_db():
         ):
             if column not in existing:
                 c.execute(f"ALTER TABLE profile ADD COLUMN {column} {definition}")
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS registrations(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_name TEXT NOT NULL,
+            student_type TEXT DEFAULT 'student',
+            grade_id TEXT DEFAULT 'p6',
+            school_name TEXT DEFAULT '',
+            governorate TEXT DEFAULT '',
+            target TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """)
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS feedback(
+            id TEXT PRIMARY KEY, kind TEXT, rating INTEGER, message TEXT, contact TEXT,
+            code TEXT, app_version TEXT, grade_id TEXT, created_at TEXT, sent INTEGER DEFAULT 0,
+            student_name TEXT DEFAULT ''
+        )
+        """)
+        fb_cols = {row[1] for row in c.execute("PRAGMA table_info(feedback)").fetchall()}
+        if "student_name" not in fb_cols:
+            c.execute("ALTER TABLE feedback ADD COLUMN student_name TEXT DEFAULT ''")
+        # Sync existing profile into registrations once if table is empty
+        reg_count = c.execute("SELECT COUNT(*) n FROM registrations").fetchone()["n"]
+        prof = c.execute("SELECT * FROM profile WHERE id=1").fetchone()
+        if reg_count == 0 and prof and (prof["student_name"] or "").strip():
+            now_iso = datetime.now().isoformat(timespec="seconds")
+            c.execute("""INSERT INTO registrations(student_name,student_type,grade_id,school_name,governorate,target,created_at,updated_at)
+                         VALUES(?,?,?,?,?,?,?,?)""",
+                      ((prof["student_name"] or "").strip(), prof["student_type"] or "student",
+                       prof["grade_id"] or "p6", prof["school_name"] or "", prof["governorate"] or "",
+                       prof["target"] or "", prof["created_at"] or now_iso, now_iso))
 
 def set_api_key(value):
     global API_KEY
@@ -195,8 +230,103 @@ def set_update_manifest_url(value):
     UPDATE_MANIFEST_URL = value[:1000]
     return True
 
-def gemini(prompt, json_mode=False, system=None, history=None, image=None, temperature=0.35, max_tokens=12000):
+
+# ── GROQ PRIMARY AI ENGINE (Blazing fast <0.5s, free tier, zero Gemini congestion!) ──
+# Groq retired llama-3.3-70b-versatile and llama-3.1-8b-instant from free/dev tiers on Aug 16, 2026.
+GROQ_MODEL_FAST = os.getenv("GROQ_MODEL_FAST", "openai/gpt-oss-120b").strip()
+GROQ_MODEL_BACKUP = os.getenv("GROQ_MODEL_BACKUP", "openai/gpt-oss-20b").strip()
+GROQ_MODEL_THIRD = os.getenv("GROQ_MODEL_THIRD", "qwen/qwen3.8-27b").strip()
+
+def _load_groq_key():
+    k = os.getenv("GROQ_API_KEY", "").strip()
+    if k:
+        return k
+    try:
+        gp = DATA_DIR / ".groq_key"
+        if gp.exists():
+            return gp.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    return ""
+
+GROQ_API_KEY = _load_groq_key()
+
+def set_groq_key(k):
+    global GROQ_API_KEY
+    GROQ_API_KEY = str(k or "").strip()
+
+def groq_call(prompt, json_mode=False, system=None, history=None, temperature=0.35, max_tokens=8000):
+    if not GROQ_API_KEY:
+        raise RuntimeError("GROQ_API_KEY not set")
+    msgs = [{"role": "system", "content": system or SYSTEM}]
+    for role, text in (history or []):
+        r = "assistant" if role in ("model", "assistant") else "user"
+        msgs.append({"role": r, "content": str(text)})
+    msgs.append({"role": "user", "content": str(prompt)})
+    max_t = max(256, min(int(max_tokens or 4096), 8000))
+    last_err = None
+    seen_gm = []
+    for _m in (GROQ_MODEL_FAST, GROQ_MODEL_BACKUP, GROQ_MODEL_THIRD):
+        if _m and _m not in seen_gm:
+            seen_gm.append(_m)
+    for m_name in seen_gm:
+        for use_rf in ((True, False) if json_mode else (False,)):
+            body = {
+                "model": m_name,
+                "messages": msgs,
+                "temperature": temperature,
+                "max_tokens": max_t,
+            }
+            if use_rf:
+                body["response_format"] = {"type": "json_object"}
+            try:
+                r = requests.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {GROQ_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json=body,
+                    timeout=45,
+                )
+                if r.status_code == 200:
+                    data = r.json()
+                    txt = (data["choices"][0]["message"]["content"] or "").strip()
+                    if txt:
+                        return txt
+                    last_err = "Empty Groq response"
+                    continue
+                last_err = f"Groq HTTP {r.status_code}: {r.text[:220]}"
+                print(f"[GROQ] {m_name} (json={use_rf}) -> {r.status_code}: {r.text[:180]}", flush=True)
+                log_event("GROQ_RETRY", level="WARN", model=m_name, status=r.status_code)
+                if r.status_code in (401, 403):
+                    raise RuntimeError(last_err)
+                if r.status_code == 400 and use_rf:
+                    # Retry same model without strict json_object response_format
+                    continue
+                if r.status_code in (404, 429, 500, 503):
+                    break
+            except Exception as e:
+                if "401" in str(e) or "403" in str(e):
+                    raise
+                last_err = str(e)
+                continue
+    raise RuntimeError(last_err or "Groq call failed")
+
+def gemini(prompt, json_mode=False, system=None, history=None, image=None, temperature=0.35, max_tokens=12000, tier="fast", model=None):
     started = time.perf_counter()
+    # Use Groq FIRST whenever configured (and no image attached) -> <0.5s, no 502!
+    if GROQ_API_KEY and not image:
+        try:
+            log_event("GROQ_REQUEST_STARTED", json_mode=json_mode, model=GROQ_MODEL_FAST)
+            out = groq_call(prompt, json_mode=json_mode, system=system, history=history, temperature=temperature, max_tokens=max_tokens)
+            log_event("GROQ_REQUEST_OK", duration_seconds=round(time.perf_counter() - started, 3))
+            return out
+        except Exception as _ge:
+            log_event("GROQ_FALLBACK_TO_GEMINI", level="WARN", error=str(_ge)[:200])
+            if not API_KEY:
+                raise RuntimeError(f"Groq error: {_ge}")
+
     log_event("GEMINI_REQUEST_STARTED", json_mode=json_mode)
 
     if not API_KEY:
@@ -206,7 +336,11 @@ def gemini(prompt, json_mode=False, system=None, history=None, image=None, tempe
         )
         raise RuntimeError("مفتاح Gemini غير مضاف بعد. افتح الإعدادات وأضف المفتاح من صفحة إعدادات الذكاء الاصطناعي.")
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+    primary_model = model or (MODEL_PRO if tier == "pro" else MODEL_FAST)
+    candidates_models = [primary_model]
+    if primary_model != MODEL_FAST:
+        candidates_models.append(MODEL_FAST)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{primary_model}:generateContent"
     contents = []
     for role, text in (history or []):
         contents.append({"role": role, "parts": [{"text": text}]})
@@ -224,12 +358,23 @@ def gemini(prompt, json_mode=False, system=None, history=None, image=None, tempe
         payload["generationConfig"]["responseMimeType"] = "application/json"
 
     try:
-        r = requests.post(
-            url,
-            params={"key":API_KEY},
-            json=payload,
-            timeout=100
-        )
+        r = None
+        last_exc = None
+        for idx_m, m_name in enumerate(candidates_models):
+            m_url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent"
+            try:
+                r = requests.post(m_url, params={"key": API_KEY}, json=payload, timeout=100)
+                if r.status_code in (404, 429, 500, 503) and idx_m < len(candidates_models) - 1:
+                    log_event("GEMINI_MODEL_FALLBACK", level="WARN", failed_model=m_name, status=r.status_code, fallback=candidates_models[idx_m + 1])
+                    continue
+                break
+            except requests.exceptions.RequestException as ex_m:
+                last_exc = ex_m
+                if idx_m < len(candidates_models) - 1:
+                    continue
+                raise
+        if r is None and last_exc:
+            raise last_exc
     except requests.exceptions.Timeout:
         log_event(
             "GEMINI_REQUEST_TIMEOUT",
@@ -387,6 +532,23 @@ def curriculum_api():
     grade_id = str(request.args.get("grade", "s3"))
     return jsonify(curriculum_for_grade(grade_id))
 
+
+@app.post("/api/settings/groq-key")
+def groq_key_save():
+    d = request.get_json(silent=True) or {}
+    key = str(d.get("api_key", "")).strip()
+    if key:
+        if len(key) < 20 or len(key) > 200 or any(c.isspace() for c in key):
+            return jsonify(ok=False, error="مفتاح Groq شكله مش صحيح (بيبدأ بـ gsk_)."), 400
+        set_groq_key(key)
+        try:
+            gp = DATA_DIR / ".groq_key"
+            gp.write_text(key, encoding="utf-8")
+            os.chmod(gp, 0o600)
+        except Exception:
+            pass
+    return jsonify(ok=True, configured=bool(GROQ_API_KEY), model=GROQ_MODEL_FAST)
+
 @app.post("/api/settings/api-key")
 def api_key_status():
     d = request.get_json(silent=True) or {}
@@ -511,8 +673,7 @@ def apply_style_update():
 
 @app.get("/api/style/current.css")
 def current_style_css():
-    ota_css = DATA_DIR / "ota_static" / "v1" / "v1.css"
-    path = ota_css if ota_css.is_file() else (STYLE_ACTIVE_PATH if STYLE_ACTIVE_PATH.is_file() else ROOT / "static" / "v1" / "v1.css")
+    path = ROOT / "static" / "v1" / "v1.css"
     try:
         return Response(path.read_bytes(), mimetype="text/css",
                         headers={"Cache-Control": "no-store, max-age=0"})
@@ -663,16 +824,11 @@ def full_ota_apply():
 
 @app.get("/static/<path:filename>")
 def ota_static_files(filename):
-    override_root = DATA_DIR / "ota_static"
-    override_file = override_root / filename
-    if override_file.is_file():
-        return send_from_directory(str(override_root), filename)
     return send_from_directory(str(ROOT / "static"), filename)
 
 @app.get("/")
 def home():
-    override_index = DATA_DIR / "ota_static" / "v1" / "index.html"
-    source = override_index.parent if override_index.is_file() else ROOT / "static" / "v1"
+    source = ROOT / "static" / "v1"
     resp = send_from_directory(str(source), "index.html")
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -685,7 +841,7 @@ def legacy_home():
 def status():
     with db() as c:
         count = c.execute("SELECT COUNT(*) n FROM attempts").fetchone()["n"]
-    return jsonify(ok=True, ai_ready=bool(API_KEY), model=MODEL, attempts=count, version=APP_VERSION, version_code=APP_VERSION_CODE)
+    return jsonify(ok=True, ai_ready=bool(GROQ_API_KEY or API_KEY), groq_ready=bool(GROQ_API_KEY), model=(GROQ_MODEL_FAST if GROQ_API_KEY else MODEL_FAST), model_fast=MODEL_FAST, model_pro=MODEL_PRO, attempts=count, version=APP_VERSION, version_code=APP_VERSION_CODE)
 
 @app.get("/api/dashboard")
 def dashboard():
@@ -719,6 +875,15 @@ def save_profile():
         c.execute("""UPDATE profile SET student_name=?, target=?, grade_id=?, school_name=?,
                      governorate=?, student_type=? WHERE id=1""",
                   (name,target,grade_id,school,governorate,student_type))
+        if name:
+            now_iso = datetime.now().isoformat(timespec="seconds")
+            ex = c.execute("SELECT id FROM registrations WHERE LOWER(TRIM(student_name))=LOWER(TRIM(?)) LIMIT 1", (name,)).fetchone()
+            if ex:
+                c.execute("""UPDATE registrations SET student_type=?, grade_id=?, school_name=?, governorate=?, target=?, updated_at=?
+                             WHERE id=?""", (student_type, grade_id, school, governorate, target, now_iso, ex["id"]))
+            else:
+                c.execute("""INSERT INTO registrations(student_name,student_type,grade_id,school_name,governorate,target,created_at,updated_at)
+                             VALUES(?,?,?,?,?,?,?,?)""", (name, student_type, grade_id, school, governorate, target, now_iso, now_iso))
     return jsonify(ok=True)
 
 @app.post("/api/teach")
@@ -1467,10 +1632,11 @@ def submit_feedback():
                             (code, datetime.fromtimestamp(time.time() - 600).isoformat(timespec="seconds"))).fetchone()
             if dup:
                 return jsonify(ok=True, duplicate=True)
-        grade = c.execute("SELECT grade_id FROM profile WHERE id=1").fetchone()
-        c.execute("INSERT INTO feedback(id,kind,rating,message,contact,code,app_version,grade_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        prof_row = c.execute("SELECT student_name, grade_id FROM profile WHERE id=1").fetchone()
+        s_name = str(d.get("student_name") or (prof_row["student_name"] if prof_row else "") or "").strip()[:80]
+        c.execute("INSERT INTO feedback(id,kind,rating,message,contact,code,app_version,grade_id,created_at,student_name) VALUES(?,?,?,?,?,?,?,?,?,?)",
                   (uuid.uuid4().hex, kind, rating, message or code, contact, code, APP_VERSION,
-                   grade["grade_id"] if grade else "", datetime.now().isoformat(timespec="seconds")))
+                   prof_row["grade_id"] if prof_row else "", datetime.now().isoformat(timespec="seconds"), s_name))
     threading.Thread(target=flush_feedback, daemon=True).start()
     return jsonify(ok=True, remote=bool(remote_cfg("feedback_url")))
 
@@ -1495,12 +1661,12 @@ def ai_test():
 
 
 # ======================= v1.0 additions =======================
-def ai_json(prompt, system=None, max_tokens=9000, temperature=0.4):
-    raw = gemini(prompt, True, system=system, temperature=temperature, max_tokens=max_tokens)
+def ai_json(prompt, system=None, max_tokens=9000, temperature=0.4, tier="fast"):
+    raw = gemini(prompt, True, system=system, temperature=temperature, max_tokens=max_tokens, tier=tier)
     try:
         return parse_json(raw)
     except Exception:
-        raw2 = gemini("أعد كتابة المحتوى التالي كـ JSON صالح فقط بنفس الحقول ودون أي نص آخر:\n" + raw[:9000], True, max_tokens=max_tokens)
+        raw2 = gemini("أعد كتابة المحتوى التالي كـ JSON صالح فقط بنفس الحقول ودون أي نص آخر:\n" + raw[:9000], True, max_tokens=max_tokens, tier="fast")
         return parse_json(raw2)
 
 def ai_fail(e):
@@ -1703,7 +1869,7 @@ def learn_test():
 أخرج JSON فقط: {{"title":"...","questions":[{{"question":"...","options":["أ","ب","ج","د"],"correct_index":0,"explanation":"..."}}]}}
 """
     try:
-        data = ai_json(prompt, max_tokens=8000)
+        data = ai_json(prompt, max_tokens=8000, tier="pro")
         qs = [q for q in (data.get("questions") or []) if isinstance(q, dict) and len(q.get("options", [])) == 4 and q.get("correct_index") in (0, 1, 2, 3)]
         if len(qs) < 5:
             raise ValueError("اختبار غير مكتمل")
@@ -1726,8 +1892,13 @@ def tts_synthesize(text, voice, style, lang_code="ar-EG"):
     if not API_KEY:
         raise RuntimeError("مفتاح Gemini غير مضاف بعد.")
     last = None
+    last_code = None
     models = [remote_cfg("tts_model")] + TTS_MODELS if remote_cfg("tts_model") else TTS_MODELS
-    for model in models:
+    seen_models = []
+    for m in models:
+        if m and m not in seen_models:
+            seen_models.append(m)
+    for model in seen_models:
         for with_lang in (True, False):
             speech = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}
             if with_lang:
@@ -1757,12 +1928,174 @@ def tts_synthesize(text, voice, style, lang_code="ar-EG"):
                 last = str(r.json().get("error", {}).get("message", r.text))[:300]
             except Exception:
                 last = r.text[:300]
-            if r.status_code in (429, 500, 503):
-                raise RuntimeError(f"خطأ من خدمة الذكاء الاصطناعي: {r.status_code} {last}")
+            last_code = r.status_code
+            print(f"[TTS] {model} (lang={with_lang}) -> {r.status_code}: {last[:180]}", flush=True)
             if r.status_code in (401, 403):
                 raise RuntimeError("مفتاح gemini غير مقبول: 403")
+            if r.status_code in (429, 500, 503):
+                # Do NOT abort immediately — try the next TTS model!
+                break
             # 400/404: try next variant (without languageCode / next model)
+    if last_code in (429, 500, 503):
+        raise RuntimeError(f"خطأ من خدمة الذكاء الاصطناعي: {last_code} {last}")
     raise RuntimeError(f"خطأ من خدمة الصوت: {last}")
+
+
+# ── Neural Egyptian Arabic TTS (edge-tts: smooth, natural, zero API key) ──
+EDGE_VOICE_MAP = {
+    "ar-EG": ("ar-EG-ShakirNeural", "ar-EG-SalmaNeural"),
+    "ar-SA": ("ar-SA-HamedNeural", "ar-SA-ZariyahNeural"),
+    "ar-AE": ("ar-AE-HamdanNeural", "ar-AE-FatimaNeural"),
+    "ar-KW": ("ar-KW-FahedNeural", "ar-KW-NouraNeural"),
+    "ar-QA": ("ar-QA-MoazNeural", "ar-QA-AmalNeural"),
+    "ar-JO": ("ar-JO-TaimNeural", "ar-JO-SanaNeural"),
+    "ar-MA": ("ar-MA-JamalNeural", "ar-MA-MounaNeural"),
+    "ar-DZ": ("ar-DZ-IsmaelNeural", "ar-DZ-AminaNeural"),
+    "ar-TN": ("ar-TN-HediNeural", "ar-TN-ReemNeural"),
+    "ar-IQ": ("ar-IQ-BasselNeural", "ar-IQ-RanaNeural"),
+    "ar-LB": ("ar-LB-RamiNeural", "ar-LB-LaylaNeural"),
+    "ar-SY": ("ar-SY-LaithNeural", "ar-SY-AmanyNeural"),
+    "ar-LY": ("ar-LY-OmarNeural", "ar-LY-ImanNeural"),
+    "ar-OM": ("ar-OM-AbdullahNeural", "ar-OM-AyshaNeural"),
+    "ar-BH": ("ar-BH-AliNeural", "ar-BH-LailaNeural"),
+    "ar-PS": ("ar-EG-ShakirNeural", "ar-EG-SalmaNeural"),
+    "ar-SD": ("ar-EG-ShakirNeural", "ar-EG-SalmaNeural"),
+    "ar-YE": ("ar-SA-HamedNeural", "ar-SA-ZariyahNeural"),
+    "en-US": ("en-US-AndrewMultilingualNeural", "en-US-AvaMultilingualNeural"),
+    "en-GB": ("en-GB-RyanNeural", "en-GB-SoniaNeural"),
+    "fr-FR": ("fr-FR-HenriNeural", "fr-FR-DeniseNeural"),
+    "de-DE": ("de-DE-ConradNeural", "de-DE-KatjaNeural"),
+    "es-ES": ("es-ES-AlvaroNeural", "es-ES-ElviraNeural"),
+    "it-IT": ("it-IT-DiegoNeural", "it-IT-ElsaNeural"),
+    "tr-TR": ("tr-TR-AhmetNeural", "tr-TR-EmelNeural"),
+    "ja-JP": ("ja-JP-KeitaNeural", "ja-JP-NanamiNeural"),
+    "ko-KR": ("ko-KR-InJoonNeural", "ko-KR-SunHiNeural"),
+    "zh-CN": ("zh-CN-YunxiNeural", "zh-CN-XiaoxiaoNeural"),
+    "ru-RU": ("ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"),
+}
+
+
+# ── Free Egyptian Colloquial TTS via Hugging Face Spaces (gradio_client) ──
+_hf_clients = {}
+def _get_hf_client(space_id):
+    if space_id not in _hf_clients:
+        from gradio_client import Client
+        _hf_clients[space_id] = Client(space_id)
+    return _hf_clients[space_id]
+
+def _call_hf_egyptian_tts(text):
+    import shutil as _sh
+    last_err = None
+    for space_id in ("omarelshehy/NAMAA-Egyptian-Voice", "MohamedRashad/Egyptian-Arabic-TTS"):
+        try:
+            cl = _get_hf_client(space_id)
+            res = cl.predict(text, api_name="/predict")
+            fpath = res[0] if isinstance(res, (list, tuple)) else res
+            if isinstance(fpath, dict):
+                fpath = fpath.get("path") or fpath.get("url")
+            if fpath and Path(str(fpath)).exists():
+                return Path(str(fpath)).read_bytes(), space_id
+            last_err = f"Unexpected output from {space_id}: {str(res)[:120]}"
+        except Exception as e:
+            last_err = f"{space_id}: {e}"
+            _hf_clients.pop(space_id, None)
+            continue
+    raise RuntimeError(last_err or "Egyptian TTS Spaces unavailable")
+
+@app.post("/api/tts/egyptian")
+def tts_egyptian_api():
+    d = request.get_json(silent=True) or {}
+    text = tts_clean(d.get("text"))[:240]
+    if not text:
+        return jsonify(error="Empty text"), 400
+    key = hashlib.sha1(f"namaa_eg|{text}".encode("utf-8")).hexdigest()
+    path = TTS_DIR / f"{key}.wav"
+    if path.exists() and path.stat().st_size > 256:
+        return Response(path.read_bytes(), mimetype="audio/wav", headers={"Cache-Control": "public, max-age=604800", "X-TTS-Source": "cache"})
+    try:
+        audio_bytes, used = _call_hf_egyptian_tts(text)
+        try:
+            path.write_bytes(audio_bytes)
+        except Exception:
+            pass
+        return Response(audio_bytes, mimetype="audio/wav", headers={"Cache-Control": "public, max-age=604800", "X-TTS-Source": used})
+    except ImportError:
+        return jsonify(ok=False, error="gradio_client not installed"), 503
+    except Exception as e:
+        print(f"[TTS EGYPTIAN ERROR] {e}")
+        return jsonify(ok=False, error=str(e)[:220]), 502
+
+@app.post("/api/tts/neural")
+def tts_neural_api():
+    d = request.get_json(silent=True) or {}
+    text = tts_clean(d.get("text"))
+    if not text:
+        return jsonify(error="Empty text"), 400
+    lang = str(d.get("lang") or "ar-EG").strip()
+    gender = "f" if str(d.get("gender") or "m").lower().startswith("f") else "m"
+    pair = EDGE_VOICE_MAP.get(lang) or EDGE_VOICE_MAP.get(lang.split("-")[0] + "-" + lang.split("-")[-1]) or EDGE_VOICE_MAP["ar-EG"]
+    edge_voice = pair[1] if gender == "f" else pair[0]
+    rate = str(d.get("rate") or "+0%")
+    key = hashlib.sha1(f"edge|{edge_voice}|{rate}|{text}".encode("utf-8")).hexdigest()
+    path = TTS_DIR / f"{key}.mp3"
+    if path.exists():
+        return Response(path.read_bytes(), mimetype="audio/mpeg", headers={"Cache-Control": "private, max-age=604800"})
+    try:
+        import asyncio, edge_tts
+        async def _gen():
+            comm = edge_tts.Communicate(text, edge_voice, rate=rate)
+            await comm.save(str(path))
+        asyncio.run(_gen())
+        if path.exists() and path.stat().st_size > 128:
+            return Response(path.read_bytes(), mimetype="audio/mpeg", headers={"Cache-Control": "private, max-age=604800"})
+        raise RuntimeError("Empty neural audio")
+    except ImportError:
+        return jsonify(ok=False, error="edge-tts not installed. Run: pip install edge-tts"), 503
+    except Exception as e:
+        print(f"[TTS NEURAL ERROR] {e}"); return jsonify(ok=False, error=str(e)[:200]), 502
+
+
+@app.get("/api/adhan/audio")
+def adhan_audio():
+    """Streams real famous Sheikh Adhan MP3 (Al-Afasy / Abdulbasit / Makkah), cached locally."""
+    adhan_path = TTS_DIR / "adhan_sheikh_v2.mp3"
+    if adhan_path.exists() and adhan_path.stat().st_size > 25000:
+        return Response(adhan_path.read_bytes(), mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=2592000"})
+    sheikh_urls = [
+        # Mishary Rashid Al-Afasy & classic famous Adhan recordings
+        "https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3",
+        "https://www.islamcan.com/audio/adhan/azan1.mp3",
+        "https://www.islamcan.com/audio/adhan/azan2.mp3",
+        "https://www.islamcan.com/audio/adhan/azan3.mp3",
+        "https://www.islamcan.com/audio/adhan/azan12.mp3",
+    ]
+    # Prefer true full Adhan recordings first
+    real_adhan_urls = [
+        "https://www.islamcan.com/audio/adhan/azan1.mp3",
+        "https://www.islamcan.com/audio/adhan/azan2.mp3",
+        "https://www.islamcan.com/audio/adhan/azan12.mp3",
+        "https://www.islamcan.com/audio/adhan/azan15.mp3",
+        "https://www.islamcan.com/audio/adhan/azan21.mp3",
+    ]
+    for url in real_adhan_urls:
+        try:
+            r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+            ct = (r.headers.get("Content-Type") or "").lower()
+            if r.status_code == 200 and len(r.content) > 40000 and ("audio" in ct or r.content[:3] == b"ID3" or r.content[:2] == b"\xff\xfb"):
+                adhan_path.write_bytes(r.content)
+                return Response(r.content, mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=2592000"})
+        except Exception as e:
+            print(f"[ADHAN FETCH WARN] {url}: {e}")
+            continue
+    return jsonify(ok=False, error="Could not download Sheikh Adhan MP3"), 502
+
+@app.get("/api/tts/neural/status")
+def tts_neural_status():
+    try:
+        import edge_tts  # noqa
+        return jsonify(ok=True, installed=True)
+    except ImportError:
+        return jsonify(ok=True, installed=False)
 
 @app.get("/api/tts/status")
 def tts_status():
@@ -1797,6 +2130,435 @@ def tts_api():
     except Exception:
         pass
     return Response(wav, mimetype="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.post("/api/tts/stream")
+def tts_stream_api():
+    """Stream raw 24kHz 16-bit mono PCM chunks directly from Gemini TTS for ultra-low latency."""
+    d = request.get_json(silent=True) or {}
+    text = tts_clean(d.get("text"))
+    if not text:
+        return jsonify(error="مفيش نص للقراءة.", error_code="BAD_REQUEST"), 400
+    voice = str(d.get("voice", "Kore"))
+    if voice not in TTS_VOICES:
+        voice = "Kore"
+    default_style = "Speak warmly, naturally and fluently in authentic Egyptian Arabic (اللهجة المصرية) like a friendly, brilliant school teacher. No awkward pauses, natural rhythm"
+    style = str(d.get("style") or default_style)[:200]
+    lang_code = "en-US" if g.ui_lang == "en" and d.get("lang") == "en" else "ar-EG"
+    key = hashlib.sha1(f"{voice}|{style}|{lang_code}|{text}".encode("utf-8")).hexdigest()
+    path = TTS_DIR / f"{key}.wav"
+
+    # Instant cache hit: strip 44-byte WAV header and send raw PCM
+    if path.exists():
+        try:
+            raw_wav = path.read_bytes()
+            pcm = raw_wav[44:] if len(raw_wav) > 44 else raw_wav
+            return Response(pcm, mimetype="application/octet-stream",
+                            headers={"X-Sample-Rate": "24000", "X-Cache": "HIT", "Cache-Control": "no-store"})
+        except Exception:
+            pass
+
+    if not API_KEY:
+        return jsonify(error="مفتاح Gemini غير مضاف بعد.", error_code="AI_SETUP"), 401
+
+    models = [remote_cfg("tts_model")] + TTS_MODELS if remote_cfg("tts_model") else TTS_MODELS
+    def generate():
+        pcm_all = bytearray()
+        streamed = False
+        for model in models:
+            payload = {
+                "contents": [{"parts": [{"text": f"{style}: {text}" if style else text}]}],
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {
+                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}},
+                        "languageCode": lang_code
+                    }
+                }
+            }
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent"
+            try:
+                with requests.post(url, params={"key": API_KEY, "alt": "sse"}, json=payload, stream=True, timeout=(10, 45)) as r:
+                    if r.status_code != 200:
+                        continue
+                    for raw_line in r.iter_lines(decode_unicode=True):
+                        if not raw_line or not raw_line.startswith("data:"):
+                            continue
+                        chunk_str = raw_line[5:].strip()
+                        if not chunk_str or chunk_str == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(chunk_str)
+                            cands = obj.get("candidates") or []
+                            for cand in cands:
+                                parts = (cand.get("content") or {}).get("parts") or []
+                                for part in parts:
+                                    inline = part.get("inlineData") or {}
+                                    b64 = inline.get("data")
+                                    if b64:
+                                        pcm_bytes = base64.b64decode(b64)
+                                        if pcm_bytes:
+                                            streamed = True
+                                            pcm_all.extend(pcm_bytes)
+                                            yield pcm_bytes
+                        except Exception:
+                            continue
+                if streamed:
+                    break
+            except Exception:
+                continue
+
+        # Fallback to non-streaming synth if SSE returned nothing
+        if not streamed:
+            try:
+                wav = tts_synthesize(text, voice, style, lang_code)
+                pcm = wav[44:] if len(wav) > 44 else wav
+                pcm_all.extend(pcm)
+                yield pcm
+            except Exception:
+                return
+
+        # Save to WAV cache for instant replay next time
+        if pcm_all:
+            try:
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as w:
+                    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(bytes(pcm_all))
+                wav_bytes = buf.getvalue()
+                with _tts_lock:
+                    TTS_DIR.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(wav_bytes)
+                    files = sorted(TTS_DIR.glob("*.wav"), key=lambda f: f.stat().st_mtime)
+                    for old in files[:-300]:
+                        old.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    return Response(generate(), mimetype="application/octet-stream",
+                    headers={"X-Sample-Rate": "24000", "X-Cache": "MISS", "X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+
+
+# ======================= Admin / Database Viewer API =======================
+
+ADMIN_PASSWORD = os.environ.get("VOLTAGE_ADMIN_PASSWORD", "VOLTAGEMALEK7A7A512013")
+
+def _check_admin():
+    pw = (request.headers.get("X-Admin-Password") or request.args.get("pw") or "").strip()
+    if pw != ADMIN_PASSWORD:
+        return jsonify({"ok": False, "error": "Unauthorized — invalid admin password"}), 403
+    return None
+
+@app.post("/api/admin/auth")
+def admin_auth():
+    data = request.get_json(silent=True) or {}
+    pw = str(data.get("password") or "").strip()
+    if pw != ADMIN_PASSWORD:
+        return jsonify({"ok": False, "error": "باسورد الأدمن غير صحيح"}), 403
+    return jsonify({"ok": True})
+
+
+# ── قسم النماذج الاسترشادية (Admin PDF Upload -> AI Clean & Group -> Watermarked Download) ──
+EXAMS_DIR = DATA_DIR / "model_exams"
+EXAMS_DIR.mkdir(parents=True, exist_ok=True)
+
+def _init_exams_table():
+    with db() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS model_exams (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            subject TEXT DEFAULT '',
+            grade TEXT DEFAULT '',
+            content_html TEXT NOT NULL,
+            raw_chars INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )""")
+_init_exams_table()
+
+def _build_watermarked_exam_html(title, subject, grade, body_html):
+    import html as _html
+    t = _html.escape(str(title or "نموذج استرشادي"))
+    sub = _html.escape(str(subject or ""))
+    grd = _html.escape(str(grade or ""))
+    return f"""<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>{t} — VOLTAGE EDU AI</title>
+<style>
+  @page {{ size: A4; margin: 14mm 12mm; }}
+  body {{
+    font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    color: #111827;
+    margin: 0;
+    padding: 16px;
+    position: relative;
+    background: #ffffff;
+  }}
+  .wm-layer {{
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-rows: repeat(5, 1fr);
+    place-items: center;
+    overflow: hidden;
+  }}
+  .wm-layer span {{
+    transform: rotate(-30deg);
+    font-size: 26px;
+    font-weight: 900;
+    letter-spacing: 3px;
+    color: rgba(14, 116, 144, 0.11);
+    user-select: none;
+    white-space: nowrap;
+  }}
+  .doc {{
+    position: relative;
+    z-index: 1;
+    max-width: 820px;
+    margin: 0 auto;
+  }}
+  .hdr {{
+    border: 2px solid #0e7490;
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #f0f9ff;
+  }}
+  .hdr h1 {{ font-size: 18px; margin: 0 0 2px; color: #0c4a6e; }}
+  .hdr small {{ color: #475569; font-weight: 700; }}
+  .brand-tag {{ font-size: 12px; font-weight: 900; color: #0e7490; letter-spacing: 1px; }}
+  h2, h3 {{
+    font-size: 14px;
+    background: #e0f2fe;
+    color: #0c4a6e;
+    padding: 5px 10px;
+    border-right: 4px solid #0e7490;
+    border-radius: 4px;
+    margin: 10px 0 6px;
+    page-break-after: avoid;
+  }}
+  p, li {{ margin: 3px 0; }}
+  ol, ul {{ margin: 4px 0 6px; padding-right: 20px; }}
+  .q-item {{
+    padding: 4px 8px;
+    border-bottom: 1px dashed #cbd5e1;
+    page-break-inside: avoid;
+  }}
+  .print-btn {{
+    display: inline-block;
+    margin-bottom: 12px;
+    padding: 8px 18px;
+    background: #0e7490;
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    font-weight: 800;
+    cursor: pointer;
+  }}
+  @media print {{ .no-print {{ display: none !important; }} body {{ padding: 0; }} }}
+</style>
+</head>
+<body>
+  <div class="wm-layer">
+    <span>VOLTAGE EDU AI</span><span>VOLTAGE EDU AI</span>
+    <span>VOLTAGE EDU AI</span><span>VOLTAGE EDU AI</span>
+    <span>VOLTAGE EDU AI</span><span>VOLTAGE EDU AI</span>
+    <span>VOLTAGE EDU AI</span><span>VOLTAGE EDU AI</span>
+    <span>VOLTAGE EDU AI</span><span>VOLTAGE EDU AI</span>
+  </div>
+  <div class="doc">
+    <div class="no-print" style="text-align:center">
+      <button class="print-btn" onclick="window.print()">🖨️ طباعة / حفظ كـ PDF (بعلامة VOLTAGE EDU AI)</button>
+    </div>
+    <div class="hdr">
+      <div>
+        <h1>{t}</h1>
+        <small>{sub}{(" · " if sub and grd else "")}{grd}</small>
+      </div>
+      <div class="brand-tag">VOLTAGE EDU AI</div>
+    </div>
+    {body_html}
+  </div>
+</body>
+</html>"""
+
+def _extract_pdf_text(file_bytes):
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(file_bytes))
+        pages = []
+        for pg in reader.pages[:40]:
+            pages.append((pg.extract_text() or "").strip())
+        return "\n".join(pages).strip()
+    except Exception as e:
+        raise RuntimeError(f"تعذر قراءة ملف PDF: {e}")
+
+def _ai_clean_and_group_exam(raw_text, title, subject, grade):
+    import html as _html
+    cleaned = re.sub(r"[ \t]+", " ", raw_text or "")
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    prompt = f"""أنت محرر تعليمي خبير في منصة VOLTAGE EDU AI.
+لديك نص مستخرج من ملف PDF لنموذج استرشادي بعنوان: "{title}" | المادة: "{subject}" | الصف: "{grade}".
+
+المطلوب بدقة:
+1. احذف كل الفراغات الزائدة، الأرقام العشوائية، الهوامش، والكلام المكرر غير المهم.
+2. قصقص ونظّم كل الأسئلة وجمعها مع بعض حسب نوعها في أقسام واضحة (مثلاً: أولاً: اختيار من متعدد، ثانياً: صح أو خطأ، ثالثاً: أكمل، رابعاً: أسئلة مقالية ومسائل).
+3. اجعل التنسيق مضغوطاً وواضحاً بدون مسافات كبيرة وبخط متوسط مناسب للطباعة.
+4. أرجع النتيجة بصيغة HTML نظيفة فقط (استخدم <h3> لعناوين الأقسام و<div class="q-item"> لكل سؤال، بدون <html> أو <body> أو markdown ```).
+
+النص:
+{cleaned[:14000]}"""
+    try:
+        out = gemini(prompt, json_mode=False, system="أرجع HTML نظيف ومضغوط للأسئلة فقط بدون علامات markdown.", temperature=0.2, max_tokens=6500)
+        out = re.sub(r"^```[a-zA-Z]*\s*|```$", "", out.strip()).strip()
+        if len(out) > 40:
+            return out
+    except Exception:
+        pass
+    # Clean non-AI fallback: strip blank gaps and group lines nicely
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    items = "".join(f'<div class="q-item">{_html.escape(ln)}</div>' for ln in lines[:200])
+    return f"<h3>الأسئلة المجمّعة</h3>{items}"
+
+@app.get("/api/exams")
+def list_model_exams():
+    with db() as c:
+        rows = c.execute("SELECT id, title, subject, grade, raw_chars, created_at FROM model_exams ORDER BY id DESC").fetchall()
+    return jsonify(ok=True, items=[dict(r) for r in rows])
+
+@app.get("/api/exams/<int:eid>")
+def get_model_exam(eid):
+    with db() as c:
+        row = c.execute("SELECT id, title, subject, grade, content_html, created_at FROM model_exams WHERE id = ?", (eid,)).fetchone()
+    if not row:
+        return jsonify(ok=False, error="النموذج غير موجود"), 404
+    return jsonify(ok=True, item=dict(row))
+
+@app.get("/api/exams/<int:eid>/download")
+def download_model_exam(eid):
+    pdf_path = EXAMS_DIR / f"exam_{eid}.pdf"
+    if not pdf_path.exists():
+        return "PDF not found", 404
+    as_dl = request.args.get("dl") == "1"
+    with db() as c:
+        row = c.execute("SELECT title FROM model_exams WHERE id = ?", (eid,)).fetchone()
+    fname = ((row["title"] if row else f"exam_{eid}").strip() or f"exam_{eid}") + ".pdf"
+    hdrs = {"Cache-Control": "public, max-age=86400"}
+    if as_dl:
+        from urllib.parse import quote
+        hdrs["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(fname)}"
+    return Response(pdf_path.read_bytes(), mimetype="application/pdf", headers=hdrs)
+
+@app.post("/api/admin/exams/upload")
+def admin_upload_exam():
+    _deny = _check_admin()
+    if _deny: return _deny
+    f = request.files.get("file")
+    if not f or not f.filename.lower().endswith(".pdf"):
+        return jsonify(ok=False, error="يرجى رفع ملف PDF صحيح."), 400
+    title = (request.form.get("title") or Path(f.filename).stem).strip()
+    subject = (request.form.get("subject") or "").strip()
+    grade = (request.form.get("grade") or "").strip()
+    raw_bytes = f.read()
+    try:
+        with db() as c:
+            cur = c.execute(
+                "INSERT INTO model_exams (title, subject, grade, content_html, raw_chars) VALUES (?,?,?,?,?)",
+                (title, subject, grade, "", len(raw_bytes))
+            )
+            eid = cur.lastrowid
+        # Save exact original PDF verbatim — ZERO AI editing!
+        pdf_path = EXAMS_DIR / f"exam_{eid}.pdf"
+        pdf_path.write_bytes(raw_bytes)
+        return jsonify(ok=True, id=eid, title=title, bytes=len(raw_bytes))
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)[:260]), 500
+
+@app.delete("/api/admin/exams/<int:eid>")
+def admin_delete_exam(eid):
+    _deny = _check_admin()
+    if _deny: return _deny
+    with db() as c:
+        c.execute("DELETE FROM model_exams WHERE id = ?", (eid,))
+    return jsonify(ok=True)
+
+@app.get("/api/admin/overview")
+def admin_overview():
+    _deny = _check_admin()
+    if _deny: return _deny
+    with db() as c:
+        users_n = c.execute("SELECT COUNT(*) n FROM registrations").fetchone()["n"]
+        fb_n = c.execute("SELECT COUNT(*) n FROM feedback WHERE kind != 'error'").fetchone()["n"]
+        err_n = c.execute("SELECT COUNT(*) n FROM feedback WHERE kind = 'error'").fetchone()["n"]
+        avg_r = c.execute("SELECT AVG(rating) a FROM feedback WHERE rating > 0").fetchone()["a"]
+        attempts_n = c.execute("SELECT COUNT(*) n FROM attempts").fetchone()["n"]
+        lessons_n = c.execute("SELECT COUNT(*) n FROM lesson_sessions").fetchone()["n"]
+        recent_users = [dict(r) for r in c.execute("SELECT * FROM registrations ORDER BY updated_at DESC LIMIT 5").fetchall()]
+        recent_fb = [dict(r) for r in c.execute("SELECT * FROM feedback WHERE kind != 'error' ORDER BY created_at DESC LIMIT 5").fetchall()]
+    return jsonify(ok=True, stats={
+        "users": users_n, "feedback": fb_n, "errors": err_n,
+        "avg_rating": round(float(avg_r), 2) if avg_r else 0,
+        "attempts": attempts_n, "lessons": lessons_n,
+        "model_fast": MODEL_FAST, "model_pro": MODEL_PRO
+    }, recent_users=recent_users, recent_feedback=recent_fb)
+
+@app.get("/api/admin/users")
+def admin_users():
+    _deny = _check_admin()
+    if _deny: return _deny
+    q = (request.args.get("q") or "").strip()
+    with db() as c:
+        if q:
+            like = f"%{q}%"
+            rows = c.execute("""SELECT * FROM registrations
+                                WHERE student_name LIKE ? OR school_name LIKE ? OR governorate LIKE ? OR target LIKE ?
+                                ORDER BY updated_at DESC LIMIT 500""", (like, like, like, like)).fetchall()
+        else:
+            rows = c.execute("SELECT * FROM registrations ORDER BY updated_at DESC LIMIT 500").fetchall()
+    return jsonify(ok=True, users=[dict(r) for r in rows])
+
+@app.get("/api/admin/feedback")
+def admin_feedback():
+    _deny = _check_admin()
+    if _deny: return _deny
+    kind = (request.args.get("kind") or "").strip()
+    with db() as c:
+        if kind and kind != "all":
+            rows = c.execute("SELECT * FROM feedback WHERE kind=? ORDER BY created_at DESC LIMIT 500", (kind,)).fetchall()
+        else:
+            rows = c.execute("SELECT * FROM feedback ORDER BY created_at DESC LIMIT 500").fetchall()
+    return jsonify(ok=True, items=[dict(r) for r in rows])
+
+@app.get("/api/admin/export/<what>.csv")
+def admin_export_csv(what):
+    _deny = _check_admin()
+    if _deny: return _deny
+    import csv as _csv
+    buf = io.StringIO()
+    w = _csv.writer(buf)
+    with db() as c:
+        if what == "users":
+            w.writerow(["ID","Name","Type","Grade","School","Governorate","Target","Created At","Updated At"])
+            for r in c.execute("SELECT id,student_name,student_type,grade_id,school_name,governorate,target,created_at,updated_at FROM registrations ORDER BY updated_at DESC"):
+                w.writerow(list(r))
+            fname = "voltage_users.csv"
+        elif what == "feedback":
+            w.writerow(["ID","Student Name","Kind","Rating","Message","Contact","Grade","App Version","Created At"])
+            for r in c.execute("SELECT id,student_name,kind,rating,message,contact,grade_id,app_version,created_at FROM feedback ORDER BY created_at DESC"):
+                w.writerow(list(r))
+            fname = "voltage_feedback.csv"
+        else:
+            return jsonify(error="Not found"), 404
+    return Response("\ufeff" + buf.getvalue(), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename={fname}"})
 
 @app.get("/api/config")
 def public_config():
@@ -3854,10 +4616,31 @@ init_db()
 init_feedback_table()
 threading.Thread(target=flush_feedback, daemon=True).start()
 
+def _auto_setup_terminal():
+    import subprocess, sys
+    print("\n" + "=" * 54)
+    print("  [TERMINAL AUTO-SETUP] Checking Neural TTS (edge-tts)")
+    print("=" * 54)
+    try:
+        import edge_tts  # noqa
+        print("  [OK] edge-tts is already installed! Egyptian TTS READY.")
+    except ImportError:
+        print("  [RUN] pip install edge-tts ...")
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts", "gradio_client"], timeout=180)
+            if r.returncode == 0:
+                print("  [OK] edge-tts installed successfully! Egyptian TTS READY.")
+            else:
+                print("  [WARN] Could not auto-install edge-tts (offline?). Falling back safely.")
+        except Exception as e:
+            print(f"  [WARN] Auto-install skipped: {e}")
+    print("=" * 54 + "\n")
+
 if __name__ == "__main__":
+    _auto_setup_terminal()
     print("="*54)
     print("VOLTAGE EDU AI is starting...")
-    print("Open http://127.0.0.1:5000 on this device. (VOLTAGE EDU AI v5.0.0)")
+    print(f"Open http://127.0.0.1:{os.getenv('PORT', '5000')} — VOLTAGE EDU AI 5.0 REALISM (FLASH-LITE + NEURAL TTS)")
     print("AI configured:", bool(API_KEY))
     print("="*54)
     start_server()

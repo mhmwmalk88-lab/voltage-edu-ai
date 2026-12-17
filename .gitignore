@@ -28,3 +28,74 @@ voltage_edu_log.txt*
 *.jks
 *.keystore
 voltage-keystore/
+
+# VOLTAGE EDU AI - Git safety
+.env
+.env.*
+!.env.example
+.voltage_key
+.voltage_remote.json
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Runtime data
+tts_cache/
+backups/
+__pycache__/
+*.pyc
+*.log
+
+# Android local files
+local.properties
+**/local.properties
+
+# Signing keys
+*.jks
+*.keystore
+voltage-keystore/
+
+# User uploads
+uploads/*
+!uploads/.gitkeep
+!uploads/.keep
+
+# API keys and secrets
+.groq_key
+.gemini_key
+.openai_key
+.anthropic_key
+.nvidia_key
+.voltage_key
+.voltage_remote.json
+.env
+.env.*
+!.env.example
+
+# Local databases and runtime
+*.db
+*.sqlite
+*.sqlite3
+tts_cache/
+backups/
+__pycache__/
+*.pyc
+*.log
+
+# Android signing and local config
+local.properties
+**/local.properties
+*.jks
+*.keystore
+
+# Build caches
+.gradle/
+**/.gradle/
+build/
+**/build/
+*.backup_*
+
+# Local runtime
+tts_cache/

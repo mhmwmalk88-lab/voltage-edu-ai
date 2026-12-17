@@ -107,7 +107,7 @@ V.render = (fn, opts = {}) => {
   const sc = V.$("#screen");
   if (opts.push !== false && V.cur) V.stack.push(V.cur);
   V.cur = fn; sc.innerHTML = ""; const page = document.createElement("div"); page.className = "page fade"; sc.appendChild(page); sc.scrollTop = 0;
-  V.$("#top").classList.remove("hide"); V.$("#bar").classList.remove("hide");
+  const _top = V.$("#top"), _bar = V.$("#bar"); if (_top) _top.classList.remove("hide"); if (_bar) _bar.classList.remove("hide");
   V.$("#topTitle").textContent = "";
   fn(page); return page;
 };
@@ -117,8 +117,18 @@ V.back = () => {
 };
 V.setTitle = t => { V.$("#topTitle").textContent = t || ""; };
 V.updateBar = () => {
-  const b = (id, ico, ar, en) => { const el = V.$(id); if (el) el.innerHTML = V.ico(ico) + `<span>${V.L(ar, en)}</span>`; };
-  b("#backBtn", "back", "رجوع", "BACK"); b("#homeBtn", "home", "الرئيسية", "HOME"); b("#settingsBtn", "settings", "الضبط", "SETTINGS"); b("#feedbackBtn", "chat", "رأيك", "FEEDBACK");
+  const b = (id, ico, ar, en) => {
+    const el = V.$(id);
+    if (el) {
+      el.innerHTML = V.ico(ico);
+      el.title = V.L(ar, en);
+      el.setAttribute("aria-label", V.L(ar, en));
+    }
+  };
+  b("#backBtn", "back", "رجوع", "BACK");
+  b("#homeBtn", "home", "الرئيسية", "HOME");
+  b("#settingsBtn", "settings", "الضبط", "SETTINGS");
+  b("#feedbackBtn", "chat", "رأيك", "FEEDBACK");
   const sk = V.$("#introSkip"); if (sk) sk.textContent = V.L("تخطي", "SKIP");
 };
 V.gate = V.modal;

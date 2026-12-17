@@ -65,12 +65,35 @@ V.course = {
     }
     function renderLesson(host, d, m, l) {
       const mod = st.outline.modules[m];
-      host.innerHTML = `${(d.objectives || []).length ? `<div class="box dim"><div class="kicker">${L("أهداف الدرس", "OBJECTIVES")}</div><div class="prose"><ul>${d.objectives.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div>` : ""}
+      const lsTitle = mod.lessons[l].title;
+      const toSlides = () => {
+        const sl = [];
+        if ((d.objectives || []).length) sl.push({kicker: L("أهداف الدرس", "OBJECTIVES"), title: lsTitle, bullets: d.objectives});
+        (d.sections || []).forEach((s, i) => sl.push({kicker: `${V.num(i + 1)} / ${V.num((d.sections || []).length)}`, title: s.heading, text: s.text, bullets: s.bullets || [], code: s.code, output: s.output}));
+        if ((d.key_points || []).length) sl.push({kicker: L("أهم النقاط", "KEY POINTS"), title: L("الخلاصة", "Summary"), bullets: d.key_points});
+        return sl;
+      };
+      const startBB = () => V.openBlackboard({
+        title: lsTitle,
+        slides: toSlides(),
+        onSwitchTeacher: () => V.launchCourseTeacher(lsTitle, toSlides(), {onDone: () => { const qz = $("#qz", host); if (qz) qz.scrollIntoView({behavior: "smooth"}); }}),
+        onQuiz: (d.quiz || []).length ? () => { const qz = $("#qz", host); if (qz) qz.scrollIntoView({behavior: "smooth"}); } : null
+      });
+      const startTeacher = () => V.launchCourseTeacher(lsTitle, toSlides(), {onDone: () => { const qz = $("#qz", host); if (qz) qz.scrollIntoView({behavior: "smooth"}); }});
+      host.innerHTML = `<div class="mode-cards" style="margin:6px 0 18px">
+        <button class="mode-card mc-teacher" id="cWithTeacher"><div class="mc-ico">${V.ico("user", 22)}</div><div class="mc-body"><b>${L("تعليم مع المستر", "With a Teacher")}</b><small>${L("مدرس لايف يشرحلك الدرس ويساعدك بآلة VOLTAGE", "Live animated teacher explains & uses VOLTAGE calculator")}</small></div><span class="ar">${V.ico("arrow")}</span></button>
+        <button class="mode-card mc-board" id="cBlackboard"><div class="mc-ico">${V.ico("play", 22)}</div><div class="mc-body"><b>${L("تعليم بدون مستر (سبورة سودا)", "Without Teacher (Blackboard)")}</b><small>${L("سبورة سودا بتكتب الشرح والكود مع صوت مصري سلس", "Interactive chalkboard writing text & code with voice")}</small></div><span class="ar">${V.ico("arrow")}</span></button>
+      </div>
+      ${(V.isSciSubject && V.isSciSubject(lsTitle + " " + (spec.title || "") + " " + (spec.id || ""))) ? `<div class="row" style="margin-bottom:14px"><button class="btn line sm" id="cOpenCalc">🧮 ${L("افتح آلة VOLTAGE", "Open VOLTAGE Calculator")}</button></div>` : ""}
+      ${(d.objectives || []).length ? `<div class="box dim"><div class="kicker">${L("أهداف الدرس", "OBJECTIVES")}</div><div class="prose"><ul>${d.objectives.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div>` : ""}
         ${(d.sections || []).map((s, i) => `<div class="box" style="margin-top:14px"><div class="kicker">${V.num(i + 1)} / ${V.num(d.sections.length)}</div><h2>${esc(s.heading)}</h2><div class="prose">${paras(s.text)}${(s.bullets || []).length ? `<ul>${s.bullets.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}${s.code && s.code.code ? `<pre class="code"><code>${esc(s.code.code)}</code></pre><div class="row" style="margin-bottom:12px"><button class="btn line sm" data-copy="${i}">${V.ico("copy")} ${L("نسخ", "Copy")}</button>${runnable(s.code.lang) ? `<button class="btn sm" data-run="${i}">${V.ico("play")} ${L("شغّل", "Run")}</button>` : ""}</div><div id="out${i}"></div>${s.output ? `<div class="note"><b>${L("الناتج", "Output")}:</b> <code>${esc(s.output)}</code></div>` : ""}` : ""}</div></div>`).join("")}
         ${(d.key_points || []).length ? `<div class="box" style="margin-top:14px;border-width:2px"><div class="kicker">${L("أهم النقاط", "KEY POINTS")}</div><div class="prose"><ul>${d.key_points.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div>` : ""}
         ${d.practice && d.practice.prompt ? `<div class="box" style="margin-top:14px"><div class="kicker">${L("تمرين", "PRACTICE")}</div><p>${esc(d.practice.prompt)}</p>${d.practice.hint ? `<p class="small mut">${L("تلميح", "Hint")}: ${esc(d.practice.hint)}</p>` : ""}<textarea id="pr" class="${spec.codeLang || spec.run ? "code" : ""}" placeholder="${L("اكتب إجابتك هنا", "Write your answer here")}">${esc(d.practice.starter_code || "")}</textarea><div class="row" style="margin-top:10px">${spec.run ? `<button class="btn line sm" id="prRun">${V.ico("play")} ${L("شغّل", "Run")}</button>` : ""}<button class="btn sm" id="prCk">${V.ico("sparkle")} ${L("راجع إجابتي", "Review my answer")}</button></div><div id="prOut"></div></div>` : ""}
         ${(d.quiz || []).length ? `<h2 style="margin-top:26px">${L("اختبر فهمك", "Check your understanding")}</h2><div id="qz"></div>` : ""}
         <div class="row" style="margin-top:22px"><button class="btn" id="lsDone">${V.ico("check")} ${L("خلصت الدرس", "Mark as done")}</button></div>`;
+      $("#cWithTeacher", host).onclick = startTeacher;
+      $("#cBlackboard", host).onclick = startBB;
+      if ($("#cOpenCalc", host)) $("#cOpenCalc", host).onclick = () => V.openCalcOverlay({greet: true});
       $$("[data-copy]", host).forEach(b => b.onclick = () => V.copyText(d.sections[+b.dataset.copy].code.code));
       $$("[data-run]", host).forEach(b => b.onclick = () => { const i = +b.dataset.run; runCode($("#out" + i, host), d.sections[i].code.lang, d.sections[i].code.code); });
       if ($("#prRun", host)) $("#prRun", host).onclick = () => { const lg = (d.sections.find(s => s.code && s.code.lang) || {code: {lang: spec.codeLang || "javascript"}}).code.lang; runCode($("#prOut", host), spec.codeLang === "html" ? "html" : (runnable(lg) ? lg : "javascript"), $("#pr", host).value); };

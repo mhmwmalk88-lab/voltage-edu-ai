@@ -39,6 +39,75 @@ function nextPrayer(c) {
   for (const k of ["fajr", "dhuhr", "asr", "maghrib", "isha"]) if (t[k] > now) return {k, at: t[k]};
   const tm = todayTimes(c, new Date(now.getTime() + 86400000)); return {k: "fajr", at: tm.fajr};
 }
+
+/* ── Real Full Adhan Audio Player + Automatic Foreground Trigger ── */
+let _activeAdhanAudio = null;
+function playRealAdhan(prayerLabel = "") {
+  const old = document.getElementById("adhanOv");
+  if (old) old.remove();
+  try { if (_activeAdhanAudio) { _activeAdhanAudio.pause(); _activeAdhanAudio = null; } } catch(e){}
+
+  const ov = document.createElement("div");
+  ov.id = "adhanOv";
+  ov.style.cssText = "position:fixed;inset:0;z-index:260;background:radial-gradient(circle at 50% 35%,rgba(16,66,52,0.97),rgba(4,12,20,0.98));display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;color:#fef3c7;";
+  ov.innerHTML = `
+    <div style="font-size:66px;filter:drop-shadow(0 0 22px #fbbf24);animation:pulseAdhan 2s ease-in-out infinite">🕌</div>
+    <div style="font-size:13px;letter-spacing:3px;color:#34d399;margin-top:10px;font-weight:800">اللهُ أَكْبَرُ</div>
+    <h1 style="font-size:28px;margin:8px 0 6px;color:#fef3c7">${esc(prayerLabel ? L("حان الآن موعد أذان " + prayerLabel, prayerLabel + " Adhan Time") : L("الأذان", "Adhan"))}</h1>
+    <p style="font-size:16px;color:#d1fae5;max-width:340px;line-height:1.9;margin:6px 0 22px">
+      اللهُ أَكْبَرُ اللهُ أَكْبَرُ · أَشْهَدُ أَنْ لَا إِلٰهَ إِلَّا اللهُ<br>
+      أَشْهَدُ أَنَّ مُحَمَّدًا رَسُولُ اللهِ · حَيَّ عَلَى الصَّلَاةِ
+    </p>
+    <button id="adStopBtn" class="btn" style="background:#dc2626;color:#fff;border:0;padding:12px 28px;border-radius:999px;font-size:15px">⏹ ${L("إيقاف الأذان", "Stop Adhan")}</button>
+  `;
+  document.body.appendChild(ov);
+
+  const stopAll = () => {
+    try { if (_activeAdhanAudio) { _activeAdhanAudio.pause(); _activeAdhanAudio = null; } } catch(e){}
+    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e){}
+    ov.remove();
+  };
+  ov.querySelector("#adStopBtn").onclick = stopAll;
+
+  // Try real MP3 Adhan from server (/api/adhan/audio), fallback to slow reverent Arabic TTS!
+  const audio = new Audio("/api/adhan/audio");
+  _activeAdhanAudio = audio;
+  audio.src = "/api/adhan/audio?v=sheikh2";
+  audio.onerror = () => {
+    // Direct backup to real famous Sheikh Adhan MP3 (never robotic TTS!)
+    audio.onerror = null;
+    audio.src = "https://www.islamcan.com/audio/adhan/azan1.mp3";
+    audio.play().catch(() => {});
+  };
+  audio.play().catch(() => {
+    audio.src = "https://www.islamcan.com/audio/adhan/azan1.mp3";
+    audio.play().catch(() => {});
+  });
+}
+V.playRealAdhan = playRealAdhan;
+
+// Check every 25s if a prayer time just arrived and trigger the real Adhan automatically
+if (!window._adhanWatcher) {
+  window._adhanWatcher = setInterval(() => {
+    try {
+      const c = cfg();
+      if (!c || !c.city) return;
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`;
+      if (window._lastAdhanStamp === stamp) return;
+      const t = todayTimes(c, now);
+      ADHAN.forEach(k => {
+        if (!c.adhan[k] || !t[k]) return;
+        const dt = t[k];
+        if (dt.getHours() === now.getHours() && dt.getMinutes() === now.getMinutes()) {
+          window._lastAdhanStamp = stamp;
+          playRealAdhan(PN[k][0]);
+        }
+      });
+    } catch(e){}
+  }, 25000);
+}
+
 function reschedule() {
   const c = cfg(); if (!V.A || !V.A.scheduleAdhan || !c.city) return; const list = []; const now = Date.now();
   for (let d = 0; d < 7; d++) { const date = new Date(Date.now() + d * 86400000), t = todayTimes(c, date); ADHAN.forEach(k => { if (c.adhan[k] && t[k].getTime() > now) list.push({id: k, ts: t[k].getTime(), title: V.lang === "en" ? `${PN[k][1]} prayer time` : `حان الآن موعد أذان ${PN[k][0]}`, text: V.lang === "en" ? `Prayer time in ${c.city.en || c.city.name}` : `حسب توقيت ${c.city.name}`}); }); }
@@ -78,7 +147,7 @@ function prayer(page) {
     `<div class="hero"><div class="kicker">${L("الصلاة القادمة", "NEXT")} — ${V.lang === "en" ? PN[nx.k][1] : PN[nx.k][0]}</div><div class="big" id="cd">--:--:--</div></div>
     <div class="times">${ORDER.map(k => `<div class="${nx.k === k ? "nx" : ""}"><span>${V.lang === "en" ? PN[k][1] : PN[k][0]}</span><b>${fmt(t[k])}</b></div>`).join("")}</div>
     <div class="box" style="margin-top:16px"><div class="kicker">${L("الأذان بإشعار", "ADHAN NOTIFICATIONS")}</div><div class="chips">${ADHAN.map(k => `<button class="chip ${c.adhan[k] ? "on" : ""}" data-k="${k}">${V.lang === "en" ? PN[k][1] : PN[k][0]}</button>`).join("")}</div>
-    <div class="row" style="margin-top:12px"><button class="btn sm" id="adSet">${V.ico("bell")} ${L("تفعيل الأذان (الأذونات)", "Enable adhan (permissions)")}</button></div><p class="small mut" style="margin-top:10px">${V.A ? L("الأذان بيشتغل كإشعار في وقت كل صلاة. محتاج إذن الإشعارات والمنبهات الدقيقة.", "Adhan arrives as a notification at each prayer time; it needs notification and exact-alarm permissions.") : L("الأذان بإشعار بيشتغل في تطبيق الأندرويد.", "Adhan notifications work in the Android app.")}</p></div>
+    <div class="row" style="margin-top:12px"><button class="btn sm" id="adSet">${V.ico("bell")} ${L("تفعيل الأذان (الأذونات)", "Enable adhan (permissions)")}</button> <button class="btn line sm" id="adTest">🔊 ${L("جرّب الأذان الآن", "Test Adhan Now")}</button></div><p class="small mut" style="margin-top:10px">${V.A ? L("الأذان بيشتغل كإشعار في وقت كل صلاة. محتاج إذن الإشعارات والمنبهات الدقيقة.", "Adhan arrives as a notification at each prayer time; it needs notification and exact-alarm permissions.") : L("الأذان بإشعار بيشتغل في تطبيق الأندرويد.", "Adhan notifications work in the Android app.")}</p></div>
     <div class="box dim" style="margin-top:14px"><div class="kicker">${L("الإعدادات", "SETTINGS")}</div><label class="lb">${L("طريقة الحساب", "Calculation method")}</label><select id="mth">${Object.keys(METHODS).map(k => `<option value="${k}" ${c.method === k ? "selected" : ""}>${V.lang === "en" ? METHODS[k].en : METHODS[k].ar}</option>`).join("")}</select><label class="lb">${L("العصر", "Asr")}</label><select id="asr"><option value="0" ${!c.hanafi ? "selected" : ""}>${L("الجمهور (الظل مثله)", "Standard (shadow = object)")}</option><option value="1" ${c.hanafi ? "selected" : ""}>${L("الحنفي (الظل مثليه)", "Hanafi (shadow = 2×)")}</option></select><div class="row" style="margin-top:12px"><button class="btn line sm" id="chCity">${V.ico("pin")} ${L("تغيير المدينة", "Change city")}</button></div><p class="small mut" style="margin-top:10px">${L("المواقيت محسوبة فلكيًا وتظهر بتوقيت جهازك، وقد تختلف دقيقة أو دقيقتين عن التقويم الرسمي. اعتمد على إمساكية بلدك الرسمية.", "Times are astronomical and shown in your device time zone; they may differ by a minute or two from your official timetable.")}</p></div>`;
   const upd = () => { const e = $("#cd"); if (!e) return clearInterval(tick); const ms = Math.max(0, nx.at - Date.now()), s = Math.floor(ms / 1000); e.textContent = `${p2(Math.floor(s / 3600))}:${p2(Math.floor(s % 3600 / 60))}:${p2(s % 60)}`; if (ms <= 0) { clearInterval(tick); V.render(prayer, {push: false}); } }; upd(); tick = setInterval(upd, 1000);
   $$(".chip[data-k]", page).forEach(b => b.onclick = () => { const cc = cfg(); cc.adhan[b.dataset.k] = !cc.adhan[b.dataset.k]; setCfg(cc); b.classList.toggle("on", cc.adhan[b.dataset.k]); reschedule(); });
@@ -86,6 +155,7 @@ function prayer(page) {
   $("#asr", page).onchange = e => { const cc = cfg(); cc.hanafi = e.target.value === "1"; setCfg(cc); reschedule(); V.render(prayer, {push: false}); };
   $("#chCity", page).onclick = () => V.render(p => pickCity(p, () => V.render(prayer, {push: false})));
   $("#adSet", page).onclick = adhanWizard;
+  if ($("#adTest", page)) $("#adTest", page).onclick = () => playRealAdhan(L("التجربة", "Test"));
   reschedule();
 }
 function pickCity(page, done) {
@@ -95,8 +165,9 @@ function pickCity(page, done) {
   $("#gps", page).onclick = () => { if (!navigator.geolocation) return V.toast(L("الموقع مش متاح", "Location unavailable")); V.toast(L("بحدد موقعك...", "Locating...")); navigator.geolocation.getCurrentPosition(pos => { const cc = cfg(); cc.city = {name: L("موقعي", "My location"), en: "My location", lat: +pos.coords.latitude.toFixed(4), lng: +pos.coords.longitude.toFixed(4)}; setCfg(cc); done(); }, () => V.toast(L("تعذر تحديد الموقع. اختار مدينة من القائمة.", "Could not get location. Pick a city."), 3500), {enableHighAccuracy: false, timeout: 15000}); };
 }
 function adhanWizard() {
-  const m = V.modal(`<div class="kicker">${L("الأذان", "ADHAN")}</div><h2>${L("تجهيز الأذان", "Set up adhan")}</h2><p class="sub">${L("عشان الأذان يوصلك في وقته لازم نسمح بالتالي:", "To get the adhan on time, please allow:")}</p><div class="list" style="margin-top:14px"><button class="tile" id="w1"><span class="num">01</span><span><span class="tt" style="font-size:19px">${L("الإشعارات", "Notifications")}</span></span><span class="ar">${V.ico("arrow")}</span></button><button class="tile" id="w2"><span class="num">02</span><span><span class="tt" style="font-size:19px">${L("المنبهات الدقيقة", "Exact alarms")}</span><span class="ds" style="display:block">${L("عشان الأذان يتأخرش", "So the adhan isn't delayed")}</span></span><span class="ar">${V.ico("arrow")}</span></button><button class="tile" id="w3"><span class="num">03</span><span><span class="tt" style="font-size:19px">${L("توفير البطارية", "Battery optimisation")}</span><span class="ds" style="display:block">${L("استثني التطبيق لو الأذان اتأخر", "Exclude the app if adhan is late")}</span></span><span class="ar">${V.ico("arrow")}</span></button></div><button class="btn block" id="w4" style="margin-top:16px">${L("تم", "Done")}</button>`);
+  const m = V.modal(`<div class="kicker">${L("الأذان", "ADHAN")}</div><h2>${L("تجهيز الأذان", "Set up adhan")}</h2><p class="sub">${L("عشان الأذان يوصلك في وقته لازم نسمح بالتالي:", "To get the adhan on time, please allow:")}</p><div class="list" style="margin-top:14px"><button class="tile" id="w1"><span class="num">01</span><span><span class="tt" style="font-size:19px">${L("الإشعارات", "Notifications")}</span></span><span class="ar">${V.ico("arrow")}</span></button><button class="tile" id="w2"><span class="num">02</span><span><span class="tt" style="font-size:19px">${L("المنبهات الدقيقة", "Exact alarms")}</span><span class="ds" style="display:block">${L("عشان الأذان يتأخرش", "So the adhan isn't delayed")}</span></span><span class="ar">${V.ico("arrow")}</span></button><button class="tile" id="wOverlay"><span class="num">03</span><span><span class="tt" style="font-size:19px">${L("الظهور فوق التطبيقات", "Display Over Other Apps")}</span><span class="ds" style="display:block">${L("عشان صفحة الأذان تظهر حتى لو التطبيق مقفول", "So Adhan screen appears even when closed")}</span></span><span class="ar">${V.ico("arrow")}</span></button><button class="tile" id="w3"><span class="num">03</span><span><span class="tt" style="font-size:19px">${L("توفير البطارية", "Battery optimisation")}</span><span class="ds" style="display:block">${L("استثني التطبيق لو الأذان اتأخر", "Exclude the app if adhan is late")}</span></span><span class="ar">${V.ico("arrow")}</span></button></div><button class="btn block" id="w4" style="margin-top:16px">${L("تم", "Done")}</button>`);
   $("#w1", m.box).onclick = () => { try { V.A ? V.A.requestNotifications() : Notification.requestPermission(); } catch (e) {} }; $("#w2", m.box).onclick = () => { try { V.A && V.A.requestExactAlarm ? V.A.requestExactAlarm() : V.toast(L("مش مطلوب هنا", "Not needed here")); } catch (e) {} };
+  if ($("#wOverlay", m.box)) $("#wOverlay", m.box).onclick = () => { try { if (V.A && V.A.openOverlaySettings) V.A.openOverlaySettings(); else V.toast(L("اسمح بصلاحية (الظهور فوق التطبيقات) من إعدادات التطبيق في الموبايل.", "Allow Display Over Other Apps in phone App Settings."), 3500); } catch(e){} };
   $("#w3", m.box).onclick = () => { try { V.A && V.A.openBatterySettings ? V.A.openBatterySettings() : V.toast(L("مش متاح هنا", "Not available here")); } catch (e) {} }; $("#w4", m.box).onclick = () => { m.close(); reschedule(); V.toast(L("اتجهّز الأذان", "Adhan scheduled")); };
 }
 
@@ -161,7 +232,27 @@ function surah(page, n) {
   let size = V.store.get("v_qsize", 28), audio = null, playing = false;
   page.innerHTML = V.head(`${L("سورة", "SURAH")} ${V.num(n)}`, SURAHS[n - 1], "") + `<div id="qH"><div class="spin"></div></div>`;
   loadSurah(n).then(d => { const h = $("#qH", page); if (!h) return;
-    h.innerHTML = `<div class="row" style="margin:10px 0"><button class="btn sm" id="qPlay">${V.ico("play")} ${L("استمع", "Listen")}</button><button class="btn line sm" id="qM">A−</button><button class="btn line sm" id="qP">A+</button></div>${n !== 1 && n !== 9 ? `<div class="ayah" style="text-align:center">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>` : ""}<div class="ayah" id="qT" style="font-size:${size}px">${d.ayahs.map(a => `<span data-i="${a.n}">${esc(a.t)} <span class="n">${V.num(a.n)}</span></span>`).join(" ")}</div><div class="row" style="margin:18px 0">${n > 1 ? `<button class="btn line" id="qPr">${L("السورة السابقة", "Previous")}</button>` : ""}${n < 114 ? `<button class="btn" id="qNx">${L("السورة التالية", "Next")}</button>` : ""}</div><button class="btn line block" id="qEx">${V.ico("sparkle")} ${L("اشرح لي آية (بالذكاء الاصطناعي)", "Explain a verse (AI)")}</button>`;
+    const darkM = !!V.store.get("v_mushaf_dark", 0);
+    h.innerHTML = `<div class="row" style="margin:10px 0;flex-wrap:wrap;gap:6px">
+      <button class="btn sm" id="qPlay">${V.ico("play")} ${L("استمع", "Listen")}</button>
+      <button class="btn line sm" id="qM">A−</button>
+      <button class="btn line sm" id="qP">A+</button>
+      <button class="btn line sm" id="qTheme">${darkM ? "☀️ مصحف" : "🌙 ليلي"}</button>
+    </div>
+    <div class="mushaf-page ${darkM ? "mushaf-dark" : ""}" id="mPage">
+      <div class="mushaf-frame">
+        <div class="mushaf-banner">
+          <span>✦</span>
+          <b>${esc(SURAHS[n - 1])}</b>
+          <span>✦</span>
+        </div>
+        ${n !== 1 && n !== 9 ? `<div class="mushaf-bism">بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ</div>` : ""}
+        <div class="mushaf-text" id="qT" style="font-size:${size}px">${d.ayahs.map(a => `<span data-i="${a.n}">${esc(a.t)} <span class="mushaf-num">﴿${V.num(a.n)}﴾</span></span>`).join(" ")}</div>
+        <div class="mushaf-foot">${L("سورة رقم", "Surah")} ${V.num(n)} · ${V.num(d.ayahs.length)} ${L("آية", "Ayahs")}</div>
+      </div>
+    </div>
+    <div class="row" style="margin:18px 0">${n > 1 ? `<button class="btn line" id="qPr">${L("السورة السابقة", "Previous")}</button>` : ""}${n < 114 ? `<button class="btn" id="qNx">${L("السورة التالية", "Next")}</button>` : ""}</div>
+    <button class="btn line block" id="qEx">${V.ico("sparkle")} ${L("اشرح لي آية (بالذكاء الاصطناعي)", "Explain a verse (AI)")}</button>`;
     $("#qM", h).onclick = () => { size = Math.max(18, size - 3); V.store.set("v_qsize", size); $("#qT", h).style.fontSize = size + "px"; }; $("#qP", h).onclick = () => { size = Math.min(48, size + 3); V.store.set("v_qsize", size); $("#qT", h).style.fontSize = size + "px"; };
     $$("#qT [data-i]", h).forEach(sp => sp.onclick = () => V.store.set("v_quran_last", {s: n, a: +sp.dataset.i}));
     const stop = () => { playing = false; if (audio) { audio.pause(); audio = null; } const pb = $("#qPlay", h); if (pb) pb.innerHTML = `${V.ico("play")} ${L("استمع", "Listen")}`; $$("#qT span[data-i]", h).forEach(x => x.style.background = "none"); };
@@ -169,6 +260,7 @@ function surah(page, n) {
       for (let i = start; i < d.ayahs.length && playing; i++) { const a = d.ayahs[i], sp = $(`#qT [data-i="${a.n}"]`, h); if (sp) { sp.style.background = "#333"; sp.scrollIntoView({behavior: "smooth", block: "center"}); } V.store.set("v_quran_last", {s: n, a: a.n});
         await new Promise(res => { audio = new Audio(`https://cdn.islamic.network/quran/audio/128/ar.alafasy/${a.g}.mp3`); audio.onended = res; audio.onerror = () => { playing = false; V.toast(L("تعذر تشغيل الصوت (محتاج إنترنت)", "Could not play audio (internet needed)")); res(); }; audio.play().catch(() => { playing = false; res(); }); }); if (sp) sp.style.background = "none"; } stop(); };
     if ($("#qPr", h)) $("#qPr", h).onclick = () => { stop(); V.render(p => surah(p, n - 1), {push: false}); }; if ($("#qNx", h)) $("#qNx", h).onclick = () => { stop(); V.render(p => surah(p, n + 1), {push: false}); };
+    if ($("#qTheme", h)) $("#qTheme", h).onclick = () => { const nxt = !V.store.get("v_mushaf_dark", 0); V.store.set("v_mushaf_dark", nxt ? 1 : 0); $("#mPage", h).classList.toggle("mushaf-dark", nxt); $("#qTheme", h).textContent = nxt ? "☀️ مصحف" : "🌙 ليلي"; };
     $("#qEx", h).onclick = () => { const l = V.store.get("v_quran_last", null); const an = l && l.s === n ? l.a : 1; V.render(p => V.chatUI(p, {mode: "islamic", kicker: L("تفسير ميسّر", "SIMPLE EXPLANATION"), title: `${SURAHS[n - 1]} — ${V.num(an)}`, first: L(`اشرح لي معنى الآية ${an} من سورة ${SURAHS[n - 1]} بإيجاز ومن تفسير معتمد مشهور، ولا تفتِ.`, `Briefly explain the meaning of verse ${an} of Surah ${SURAHS[n - 1]} based on a well-known tafsir. Do not issue rulings.`)})); };
     V.onBack = () => { stop(); V.onBack = null; return false; };
   }).catch(() => { const h = $("#qH", page); if (h) h.innerHTML = `<div class="note">${L("تعذر تحميل السورة. اتأكد من الإنترنت وجرّب تاني.", "Could not load the surah. Check your internet and retry.")}</div><button class="btn" id="rt">${L("حاول تاني", "Try again")}</button>`; if ($("#rt")) $("#rt").onclick = () => V.render(p => surah(p, n), {push: false}); });

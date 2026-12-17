@@ -3,41 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#050814">
 <title>VOLTAGE EDU AI</title>
 <link rel="icon" href="/static/v1/logo.png">
-<link rel="stylesheet" href="/api/style/current.css">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/api/style/current.css?v=2.4">
 </head>
-<body>
+<body class="v4-living">
+<canvas id="bgLife" aria-hidden="true"></canvas>
 <div id="app">
-  <header id="top" class="hide">
-    <img src="/static/v1/logo-mark.png" alt="" class="mark">
-    <span class="brand">VOLTAGE EDU AI</span>
-    <span id="topTitle"></span>
+  <header id="top" class="hide hud-top">
+    <div class="hud-brand">
+      <button id="backBtn" class="hud-orb" aria-label="back" title="رجوع"></button>
+      <button id="homeBtn" class="hud-orb" aria-label="home" title="الرئيسية"></button>
+      <img src="/static/v1/logo-mark.png" alt="" class="mark">
+      <span class="brand">VOLTAGE</span>
+      <span id="topTitle"></span>
+    </div>
+    <div class="hud-actions">
+      <button id="voiceOrb" class="hud-pill" title="وضع الصوت" aria-label="voice mode">✨</button>
+      <button id="themeOrb" class="theme-orb" title="الثيم" aria-label="theme">🎨</button>
+      <button id="settingsBtn" class="hud-orb" aria-label="settings" title="الضبط"></button>
+      <button id="feedbackBtn" class="hud-orb" aria-label="feedback" title="رأيك"></button>
+    </div>
   </header>
   <main id="screen"></main>
-  <nav id="bar" class="hide">
-    <button id="backBtn" aria-label="back"></button>
-    <button id="homeBtn" aria-label="home"></button>
-    <button id="settingsBtn" aria-label="settings"></button>
-    <button id="feedbackBtn" aria-label="feedback"></button>
-  </nav>
 </div>
 <div id="intro"><canvas id="introCv"></canvas><button id="introSkip"></button></div>
-<script src="/static/v1/android-speech.js"></script>
-<script src="/static/v1/core.js"></script>
-<script src="/static/v1/data.js"></script>
-<script src="/static/v1/intro.js"></script>
-<script src="/static/v1/sfx.js"></script>
-<script src="/static/v1/voice.js"></script>
-<script src="/static/v1/scene.js"></script>
-<script src="/static/v1/course.js"></script>
-<script src="/static/v1/school.js"></script>
-<script src="/static/v1/islamic.js"></script>
-<script src="/static/v1/coding.js"></script>
-<script src="/static/v1/free.js"></script>
-<script src="/static/v1/eduai.js"></script>
-<script src="/static/v1/space.js"></script>
-<script src="/static/v1/main.js"></script>
+<script src="/static/v1/android-speech.js?v=2.4"></script>
+<script src="/static/v1/core.js?v=2.4"></script>
+<script src="/static/v1/data.js?v=2.4"></script>
+<script src="/static/v1/intro.js?v=2.4"></script>
+<script src="/static/v1/sfx.js?v=2.4"></script>
+<script src="/static/v1/gamify.js?v=2.4"></script>
+<script src="/static/v1/voice.js?v=2.4"></script>
+<script src="/static/v1/calculator.js?v=2.4"></script>
+<script src="/static/v1/blackboard.js?v=2.4"></script>
+<script src="/static/v1/admin.js?v=2.4"></script>
+<script src="/static/v1/exams.js?v=2.4"></script>
+<script src="/static/v1/globe.js?v=2.4"></script>
+<script src="/static/v1/culture.js?v=2.4"></script>
+<script src="/static/v1/fp_games.js?v=2.4"></script>
+<script src="/static/v1/games.js?v=2.4"></script>
+<script src="/static/v1/lab.js?v=2.4"></script>
+<script src="/static/v1/scene.js?v=2.4"></script>
+<script src="/static/v1/course.js?v=2.4"></script>
+<script src="/static/v1/school.js?v=2.4"></script>
+<script src="/static/v1/islamic.js?v=2.4"></script>
+<script src="/static/v1/coding.js?v=2.4"></script>
+<script src="/static/v1/free.js?v=2.4"></script>
+<script src="/static/v1/eduai.js?v=2.4"></script>
+<script src="/static/v1/space.js?v=2.4"></script>
+<script src="/static/v1/main.js?v=2.4"></script>
 </body>
 </html>

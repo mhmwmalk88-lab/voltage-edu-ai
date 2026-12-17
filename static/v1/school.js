@@ -12,6 +12,7 @@ V.mods.school = {};
 function applyContext() {
   const c = S.cur; V.ctx.country = c ? nm({ar: c.ar, en: c.en}) : ""; V.ctx.curriculum = c ? (V.lang === "en" ? c.cur[1] : c.cur[0]) : "";
   V.ctx.grade_label = S.grade ? `${nm(S.grade)} (${nm(S.stage)})` : "";
+  V.ctx.countryId = c ? c.id : "";
   if (S.cur && S.cur.id === "EG") { V.ctx.grade_label = ""; V.ctx.country = ""; }
 }
 function subjectsFor() {
@@ -32,10 +33,12 @@ function cells(items, big) { return `<div class="grid">${items.map((it, i) => `<
 
 /* ---------- screens ---------- */
 V.mods.school.openBasic = () => { S.azhar = false; S.cur = null; V.render(scCountry); };
+V.mods.school.openCountry = c => { S.azhar = false; S.cur = c; V.store.set("v_country", c.id); applyContext(); V.render(scStage); };
 V.mods.school.openAzhar = () => { S.azhar = true; S.cur = D.azhar; applyContext(); V.render(scStage); };
 function scCountry(page) {
   const last = V.store.get("v_country", "EG"); const list = D.countries.slice().sort((a, b) => (a.id === last ? -1 : b.id === last ? 1 : 0));
-  page.innerHTML = V.head(L("التعليم الأساسي", "SCHOOL EDUCATION"), L("اختار دولتك", "Choose your country"), L("لكل دولة منهجها ومراحلها. الدروس والمواد المعروضة هيكل مقترح، والفهرس الرسمي بيظهر لما ترفع كتاب المدرسة.", "Each country has its own stages and curriculum. Lists shown are suggested structures; the official index appears when you upload your school book.")) + tilesHtml(list.map(c => ({t: nm(c), d: (V.lang === "en" ? c.cur[1] : c.cur[0])})));
+  page.innerHTML = V.head(L("التعليم الأساسي", "SCHOOL EDUCATION"), L("اختار دولتك", "Choose your country"), L("لكل دولة منهجها ومراحلها. الدروس والمواد المعروضة هيكل مقترح، والفهرس الرسمي بيظهر لما ترفع كتاب المدرسة.", "Each country has its own stages and curriculum. Lists shown are suggested structures; the official index appears when you upload your school book.")) + `<div class="row" style="margin:0 0 12px"><button class="btn line sm" id="scGlobeJump">🌍 ${L("أو اختار دولتك من كوكب الأرض", "Or pick from Planet Earth")}</button></div>` + tilesHtml(list.map(c => ({t: (c.flag ? c.flag + " " : "") + nm(c), d: (V.lang === "en" ? c.cur[1] : c.cur[0])})));
+  const gj = $("#scGlobeJump", page); if (gj) gj.onclick = () => V.openGlobe && V.openGlobe({mode: "school"});
   bind(page, list, c => { S.cur = c; V.store.set("v_country", c.id); applyContext(); V.render(scStage); });
 }
 function stagesOf() { return S.azhar ? D.azhar.stages : (S.cur.special === "EG" ? D.EG.stages : S.cur.stages); }
@@ -50,7 +53,7 @@ function scGrade(page) {
 }
 const MODES = () => [
   {id: "explain", t: L("الشرح مع المستر", "Explain with a teacher"), d: L("مدرس يدخل الفصل ويشرحلك لايف على السبورة ويسألك.", "A teacher walks in and teaches live on the board.")},
-  {id: "nomentor", t: L("الشرح من غير مستر", "Explain without a teacher"), d: L("شرح مكتوب كامل بأسلوب مدرس مصري، مع أمثلة وأسئلة وإمكانية الاستماع.", "A full written explanation with examples, questions and read-aloud.")},
+  {id: "nomentor", t: L("الشرح من غير مستر", "Explain without a teacher"), d: L("سبورة سودا تفاعلية بيتكتب عليها الشرح لايف مع صوت مصري سلس بدون تأخير.", "Interactive dark chalkboard writing explanations live with smooth streaming voice.")},
   {id: "exam", t: L("امتحان", "Exam"), d: L("إنت اللي بتحدد الأسئلة والصعوبة والوقت.", "You choose questions, difficulty and time.")},
   {id: "practice", t: L("تدريب", "Practice"), d: L("حل مع تصحيح فوري وشرح لكل إجابة.", "Instant feedback with explanations.")},
   {id: "pdf", t: L("فهم الأسئلة (PDF)", "Understand questions (PDF)"), d: L("ارفع كتاب PDF والبرنامج يفهم السؤال ويشرحه.", "Upload a PDF book and get a question explained.")},
@@ -90,7 +93,7 @@ function scUnit(page) {
 }
 function scLesson(page) {
   S.examScope = "lesson";
-  const acts = [{id: "explain", t: L("الشرح مع المستر", "Explain with a teacher"), d: L("لايف على السبورة", "Live on the board")}, {id: "nomentor", t: L("الشرح من غير مستر", "Explain without a teacher"), d: L("شرح مكتوب كامل", "Full written explanation")}, {id: "solve", t: L("حل أسئلة على الدرس", "Practice questions"), d: L("تصحيح فوري", "Instant feedback")}, {id: "exam", t: L("امتحان على الدرس", "Exam on this lesson"), d: L("إنت اللي بتحدد الإعدادات", "You set it up")}];
+  const acts = [{id: "explain", t: L("الشرح مع المستر", "Explain with a teacher"), d: L("لايف على السبورة", "Live on the board")}, {id: "nomentor", t: L("الشرح من غير مستر", "Explain without a teacher"), d: L("سبورة سودا بصوت", "Live Blackboard")}, {id: "solve", t: L("حل أسئلة على الدرس", "Practice questions"), d: L("تصحيح فوري", "Instant feedback")}, {id: "exam", t: L("امتحان على الدرس", "Exam on this lesson"), d: L("إنت اللي بتحدد الإعدادات", "You set it up")}];
   const order = S.mode === "exam" ? [3, 2, 0, 1] : S.mode === "practice" ? [2, 0, 1, 3] : S.mode === "nomentor" ? [1, 0, 2, 3] : [0, 1, 2, 3]; const list = order.map(i => acts[i]);
   page.innerHTML = V.head(S.subject.name, S.lesson, S.unit ? S.unit.name : "") + tilesHtml(list);
   bind(page, list, it => { if (it.id === "explain") pickTeacher(); else if (it.id === "nomentor") V.render(scExplain); else if (it.id === "solve") startPractice(); else startExam(false); });
@@ -134,7 +137,26 @@ function scExplain(page) {
 }
 function renderExplain(host, d) {
   const nar = V.TEACHERS[0]; let reading = false;
-  host.innerHTML = `${d.hook ? `<div class="hero"><div class="kicker">${L("البداية", "HOOK")}</div><p style="font-size:20px;line-height:1.7;font-weight:700">${esc(d.hook)}</p></div>` : ""}
+  const buildSlides = () => {
+    const sl = [];
+    if (d.hook) sl.push({kicker: L("البداية", "HOOK"), title: S.lesson, text: d.hook, speak: d.hook});
+    if (d.intro) sl.push({kicker: L("مقدمة", "INTRO"), title: L("فكرة الدرس", "Lesson Overview"), text: d.intro, speak: d.intro});
+    (d.sections || []).forEach((sec, i) => sl.push({kicker: `${V.num(i + 1)} / ${V.num((d.sections || []).length)}`, title: sec.heading, text: sec.text, bullets: sec.bullets || [], example: sec.example, tip: sec.tip}));
+    if ((d.summary || []).length) sl.push({kicker: L("الخلاصة", "SUMMARY"), title: L("أهم ما في الدرس", "Key Takeaways"), bullets: d.summary});
+    if ((d.memory_tricks || []).length) sl.push({kicker: L("حيل للحفظ", "MEMORY TRICKS"), title: L("احفظها بسهولة", "Remember Easily"), bullets: d.memory_tricks});
+    return sl;
+  };
+  const launchBB = () => V.openBlackboard({
+    title: S.lesson,
+    slides: buildSlides(),
+    teacher: nar,
+    onSwitchTeacher: () => pickTeacher(),
+    onQuiz: (d.mini_quiz || []).length ? () => { const qh = $("#xQuiz", host); if (qh) qh.scrollIntoView({behavior: "smooth"}); } : null
+  });
+  host.innerHTML = `<div class="mode-cards" style="margin:12px 0 18px">
+    <button class="mode-card mc-board" id="xLaunchBB"><div class="mc-ico">${V.ico("play", 24)}</div><div class="mc-body"><b>${L("افتح السبورة السودا لايف", "Open Live Blackboard")}</b><small>${L("شرح مكتوب لايف خطوة بخطوة مع صوت مصري سلس", "Animated chalkboard with streaming Egyptian voice")}</small></div><span class="ar">${V.ico("arrow")}</span></button>
+    <button class="mode-card mc-teacher" id="xSwitchT"><div class="mc-ico">${V.ico("user", 24)}</div><div class="mc-body"><b>${L("شرح مع المستر", "Switch to Teacher")}</b><small>${L("مدرس لايف يشرح ويسألك ويستخدم آلة VOLTAGE", "Animated teacher + interactive questions + calculator")}</small></div><span class="ar">${V.ico("arrow")}</span></button>
+  </div>${d.hook ? `<div class="hero"><div class="kicker">${L("البداية", "HOOK")}</div><p style="font-size:20px;line-height:1.7;font-weight:700">${esc(d.hook)}</p></div>` : ""}
     <div class="row" style="margin:16px 0"><button class="btn line sm" id="xRead">${V.ico("volume")} ${L("اسمع الشرح", "Read aloud")}</button></div>
     ${d.intro ? `<div class="prose"><p>${esc(d.intro)}</p></div>` : ""}
     ${(d.sections || []).map((s, i) => `<div class="box" data-sec="${i}" style="margin-top:14px"><div class="kicker">${V.num(i + 1)} / ${V.num(d.sections.length)}</div><h2>${esc(s.heading)}</h2><div class="prose"><p>${esc(s.text)}</p>${(s.bullets || []).length ? `<ul>${s.bullets.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}${s.example ? `<div class="note"><b>${L("مثال", "Example")}:</b> ${esc(s.example)}</div>` : ""}${s.tip ? `<div class="note"><b>${L("خلي بالك", "Watch out")}:</b> ${esc(s.tip)}</div>` : ""}</div></div>`).join("")}
@@ -142,6 +164,9 @@ function renderExplain(host, d) {
     ${(d.memory_tricks || []).length ? `<div class="box dim" style="margin-top:14px"><div class="kicker">${L("حيل للحفظ", "MEMORY TRICKS")}</div><div class="prose"><ul>${d.memory_tricks.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div>` : ""}
     ${d.note ? `<div class="note">${esc(d.note)}</div>` : ""}
     ${(d.mini_quiz || []).length ? `<h2 style="margin-top:28px">${L("اختبر فهمك", "Check your understanding")}</h2><div id="xQuiz"></div>` : ""}`;
+  $("#xLaunchBB", host).onclick = launchBB;
+  $("#xSwitchT", host).onclick = () => pickTeacher();
+  setTimeout(() => { if ($("#xLaunchBB", host)) launchBB(); }, 180);
   $("#xRead", host).onclick = async () => { if (reading) { reading = false; V.voice.stop(); $("#xRead", host).innerHTML = `${V.ico("volume")} ${L("اسمع الشرح", "Read aloud")}`; return; } reading = true; V.voice.unlock(); $("#xRead", host).innerHTML = `${V.ico("pause")} ${L("إيقاف", "Stop")}`;
     const parts = [d.hook, d.intro, ...(d.sections || []).map(s => s.heading + ". " + s.text)].filter(Boolean);
     for (let i = 0; i < parts.length && reading; i++) { const sec = i >= (d.hook ? 1 : 0) + (d.intro ? 1 : 0) ? $$("[data-sec]", host)[i - (d.hook ? 1 : 0) - (d.intro ? 1 : 0)] : null; if (sec) { sec.scrollIntoView({behavior: "smooth", block: "center"}); sec.style.borderWidth = "3px"; } await V.voice.speak(parts[i], nar); if (sec) sec.style.borderWidth = "1px"; }
@@ -220,9 +245,9 @@ function closePlayer() { const p = $("#player"); if (!p) return; gen++; if (room
 async function openPlayer() {
   const my = ++gen, alive = () => my === gen && $("#player");
   const p = document.createElement("div"); p.id = "player";
-  p.innerHTML = `<div class="pl-top"><button id="plX">${V.ico("x")}</button><span class="live"><i></i>LIVE</span><span class="ttl">${esc(S.lesson)}</span></div><div class="stagebox" id="stb"><canvas id="cv"></canvas><div class="say" id="say" style="display:none"></div><div class="bubble" id="bubble" style="display:none"></div><div class="ctl" id="ctl"><div class="seek"><i id="sk" style="width:0"></i></div><div class="r"><button id="pp">${V.ico("pause")}</button><span id="tmr">0:00</span><span class="sp"></span><button id="fs">${V.ico("expand")}</button></div></div><div class="prep" id="prep"><div class="spin" id="psp"></div><div class="msg2" id="pmsg"></div><strong id="pcnt">0:00</strong><small class="mut" id="psub"></small></div></div>`;
+  p.innerHTML = `<div class="pl-top"><button id="plX">${V.ico("x")}</button><span class="live"><i></i>LIVE</span><span class="ttl">${esc(S.lesson)}</span><button id="plCalc" class="pl-calc-btn" title="VOLTAGE" style="display:${(V.isSciSubject && V.isSciSubject((S.subject && S.subject.name) || S.lesson)) ? "inline-flex" : "none"}">🧮 VOLTAGE</button></div><div class="stagebox" id="stb"><canvas id="cv"></canvas><div class="say" id="say" style="display:none"></div><div class="bubble" id="bubble" style="display:none"></div><div class="ctl" id="ctl"><div class="seek"><i id="sk" style="width:0"></i></div><div class="r"><button id="pp">${V.ico("pause")}</button><span id="tmr">0:00</span><span class="sp"></span><button id="fs">${V.ico("expand")}</button></div></div><div class="prep" id="prep"><div class="spin" id="psp"></div><div class="msg2" id="pmsg"></div><strong id="pcnt">0:00</strong><small class="mut" id="psub"></small></div></div>`;
   document.body.appendChild(p); V.onBack = () => { closePlayer(); return true; }; V.onHome = () => { closePlayer(); return false; };
-  $("#plX", p).onclick = closePlayer; try { if (V.A && V.A.setLandscape) V.A.setLandscape(); } catch (e) {}
+  $("#plX", p).onclick = closePlayer; $("#plCalc", p).onclick = () => V.openCalcOverlay({teacher: S.teacher, greet: true}); try { if (V.A && V.A.setLandscape) V.A.setLandscape(); } catch (e) {}
   const box = $("#stb", p), cv = $("#cv", p), say = $("#say", p), ctl = $("#ctl", p); let ht; const show = () => { ctl.classList.remove("off"); clearTimeout(ht); ht = setTimeout(() => ctl.classList.add("off"), 3000); }; box.addEventListener("pointerdown", show); show();
   $("#fs", p).onclick = () => { box.classList.toggle("fs"); setTimeout(() => room && room.resize(), 80); try { if (!document.fullscreenElement && box.requestFullscreen) box.requestFullscreen().catch(() => {}); else if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {} };
   document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) { box.classList.remove("fs"); setTimeout(() => room && room.resize(), 80); } }); addEventListener("resize", () => room && room.resize());
@@ -235,7 +260,34 @@ async function openPlayer() {
   let data;
   try { data = await V.retryCall("/api/lesson/start", {subject: S.subject.id, lesson: S.lesson, grade_id: S.cur && S.cur.special === "EG" ? S.grade.id : "p6"}, {cancelled: () => !alive(), onTry: n => { counting = true; setPrep(V.pick(preps), n > 1 ? `${L("محاولة رقم", "Attempt")} ${V.num(n)}` : L("المستر بيحضّر الحصة", "Preparing the lesson")); }, onBusy: (code, n) => { counting = false; setPrep(code === "NETWORK" ? L("مفيش اتصال بالإنترنت، بنحاول تاني", "No internet — retrying") : V.ERR_BUSY(), `${L("محاولة رقم", "Attempt")} ${V.num(n)} — ${L("العداد واقف لحد ما المستر يرد", "the counter pauses until the teacher answers")}`); }}); }
   catch (e) { clearInterval(ct); counting = false; if (!alive()) return; const key = e.code === "AI_SETUP"; $("#prep", p).innerHTML = `<div class="kicker">${key ? L("المفتاح", "KEY") : L("المستر", "TEACHER")}</div><div class="msg2">${key ? L("المستر مش قادر يتصل. راجع مفتاح Gemini من الإعدادات.", "Can't reach the AI. Check your Gemini key.") : V.ERR_TIRED()}</div><strong style="font-size:30px">${V.fmtT(secs)}</strong><div class="row mid"><button class="btn" id="pr">${L("حاول تاني", "Try again")}</button>${key ? `<button class="btn line" id="pset">${L("الإعدادات", "Settings")}</button>` : ""}</div>`; if (!key) V.recordIncident(e.code || "SERVER_ERROR", "lesson/start"); $("#pr", p).onclick = () => { closePlayer(); openPlayer(); }; if ($("#pset", p)) $("#pset", p).onclick = () => { closePlayer(); V.dataForm(false); }; return; }
-  clearInterval(ct); if (!alive()) return; $("#prep", p).remove();
+  clearInterval(ct); if (!alive()) return;
+  // Pre-download ALL initial lesson audio chunks with a visible progress bar BEFORE the teacher speaks!
+  try {
+    const _nm = V.name() || L("يا بطل", "there"), _tn = nm(S.teacher);
+    const _greet = L(`أهلاً أهلاً يا ${_nm}! أنا ${_tn}. النهارده هنذاكر سوا ${S.lesson}. جاهز؟`, `Hello ${_nm}! I'm ${_tn}. Today we'll study ${S.lesson}. Ready?`);
+    const _objs = (data.objectives && data.objectives.length) ? (L("أهداف الدرس: ", "Lesson goals: ") + data.objectives.slice(0, 3).join(V.lang === "en" ? ", " : "، ")) : "";
+    const _seg = data.segment || {};
+    const _initTexts = [_greet, _objs, _seg.explanation || "", (_seg.checkpoint && _seg.checkpoint.question) || ""].filter(Boolean);
+    const prepEl = $("#prep", p);
+    if (prepEl && V.voice && V.voice.prepareAll && _initTexts.length) {
+      prepEl.innerHTML = `<div class="kicker">✨ GEMINI TTS</div><div class="msg2">${L("جاري تنزيل صوت الدرس بالكامل...", "Downloading full lesson audio...")}</div><div class="prog" style="width:min(82%,320px);margin:12px auto 8px;height:10px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden"><i id="vpBar" style="display:block;height:100%;width:4%;background:linear-gradient(90deg,#00f0ff,#38f59a);transition:width .25s"></i></div><strong id="vpPct" style="font-size:24px;color:#7ef9ff">0%</strong><small class="mut" id="vpSub">${L("يتم التجهيز عشان الشرح يشتغل بدون تقطيع", "Preparing smooth uninterrupted audio")}</small>`;
+      const _res = await V.voice.prepareAll(_initTexts, S.teacher, (done, total, ok = 0, fail = 0) => {
+        const pct = Math.round((ok / Math.max(1, total)) * 100);
+        const br = $("#vpBar", p), pc = $("#vpPct", p), sb = $("#vpSub", p);
+        if (br) {
+          br.style.width = Math.max(4, pct) + "%";
+          br.style.background = fail > 0 ? "linear-gradient(90deg,#f59e0b,#ef4444)" : "linear-gradient(90deg,#00f0ff,#38f59a)";
+        }
+        if (pc) pc.textContent = pct + "%";
+        if (sb) sb.textContent = fail > 0
+          ? L(`برجاء وضع مفتاح جديد (نجح ${ok} • تعذّر ${fail})`, `Please add a new API key (ok ${ok} • failed ${fail})`)
+          : `${ok} / ${total}`;
+      });
+      if (_res && _res.ok === 0 && _res.fail > 0) await new Promise(r => setTimeout(r, 1200));
+    }
+  } catch (e) {}
+  if (!alive()) return;
+  const _prepDone = $("#prep", p); if (_prepDone) _prepDone.remove();
   try { if (V.A && V.A.markLessonAttended) V.A.markLessonAttended(); } catch (e) {}
   room = new V.Classroom(cv, {subtitle: t => { say.style.display = t ? "block" : "none"; say.textContent = t; }}); room.setTeacher(S.teacher.id); room.resize(); room.start(); room.resetCancel();
   try { await runLesson(room, data, alive); } catch (e) { if (!alive()) return; console.error(e); V.recordIncident("CLIENT_ERROR", "lesson/run"); const b = $("#bubble"); if (b) { b.style.display = "block"; b.textContent = V.ERR_TIRED(); } }
@@ -275,6 +327,16 @@ async function runLesson(R, d, alive) {
 async function teachSegment(R, seg, colors, idx, name, alive) {
   await R.eraseBoard(); await R.faceClass();
   if (idx % 2 === 1 && Math.random() < .6) await R.say(L(`يا ${name}، الجزء ده مهم أوي!`, `${name}, this part is important!`));
+  const fullTxt = `${seg.title || ""} ${seg.explanation || ""} ${seg.example || ""} ${(seg.board_lines || []).join(" ")}`;
+  const calcBtn = $("#plCalc");
+  if (seg.needs_calculator || (V.needsCalc && V.needsCalc(fullTxt))) {
+    if (calcBtn) { calcBtn.style.display = "inline-flex"; calcBtn.classList.add("pulse-neon"); }
+    await R.faceClass();
+    await R.say(L(`الجزء ده هتحتاج فيه تستخدم آلة VOLTAGE عشان تحسبها معايا! اضغط على زرار VOLTAGE فوق وأنا هكمّل معاك وإنت بتحسب.`, `You'll need the VOLTAGE calculator for this part! Tap the VOLTAGE button above and I'll guide you while you calculate.`));
+  } else if (calcBtn) { calcBtn.classList.remove("pulse-neon"); }
+  if (V.voice && V.voice.prepareAll && seg.explanation) {
+    try { await V.voice.prepareAll([seg.explanation, (seg.checkpoint && seg.checkpoint.question) || ""], S.teacher); } catch(e){}
+  }
   const talk = R.say(seg.explanation || seg.title);
   const lines = [seg.title, ...(seg.board_lines || []).slice(0, 3)]; if (seg.example) lines.push(L("مثال: ", "Example: ") + String(seg.example).slice(0, 60));
   for (let i = 0; i < lines.length; i++) { if (!alive()) return; await R.write(lines[i], i === 0 ? "red" : colors[(i + idx) % colors.length]); }

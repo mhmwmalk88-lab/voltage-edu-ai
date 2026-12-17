@@ -113,11 +113,19 @@ async function dataForm(first) {
       <label class="lb">${L("المدرسة (اختياري)", "School (optional)")}</label><input id="dSchool" maxlength="80" value="${esc(p.school || "")}">
       <label class="lb">${L("المحافظة / المدينة (اختياري)", "City / governorate (optional)")}</label><input id="dGov" maxlength="60" list="govs" value="${esc(p.governorate || "")}"><datalist id="govs">${GOVS.map(x => `<option value="${x}">`).join("")}</datalist>
       <label class="lb">${L("هدفك", "Your goal")}</label><input id="dTarget" maxlength="80" value="${esc(p.target || "")}" placeholder="${L("مثال: مجموع كبير", "e.g. top grades")}">
-      <label class="lb">${L("مفتاح Gemini (عشان المستر يشتغل)", "Gemini API key (powers the teacher)")} ${p.ai_ready ? "— " + L("متسجل", "saved") : ""}</label><input id="dKey" type="password" autocomplete="off" placeholder="${p.ai_ready ? L("سيبه فاضي لو مش عايز تغيّره", "leave empty to keep") : "AIza..."}">
-      <div class="row" style="margin:10px 0"><button class="btn line sm" id="dHow">${L("إزاي أجيب المفتاح؟", "How do I get a key?")}</button><button class="btn line sm" id="dTest">${L("اختبر المفتاح", "Test key")}</button></div><div id="dMsg" class="note" style="display:none"></div>
+      <label class="lb">⚡ ${L("مفتاح Groq (سريع جداً ومجاني — الأفضل)", "Groq API key (Fastest & Free — Recommended)")}</label><input id="dGroqKey" type="password" autocomplete="off" placeholder="gsk_..."><div class="small mut" style="margin:2px 0 8px">${L("جيبه مجاناً من: console.groq.com/keys", "Get it free at: console.groq.com/keys")}</div>
+      <label class="lb">${L("مفتاح Gemini (عشان المستر يشتغل)", "Gemini API key (powers the teacher)")} ${p.ai_ready ? "— " + L("متسجل", "saved") : ""}</label><input id="dKey" type="password" autocomplete="off" placeholder="${p.ai_ready ? L("سيبه فاضي لو مش عايز تغيّره", "leave empty to keep") : "AIza..."}"><div class="small" style="margin:3px 0 8px;color:#fbbf24;font-weight:700">⚠️ ${L("معلومة: لازم مفتاح جديد لكل درس (كوتا صوت Gemini المجانية محدودة).", "Note: A new key is required for each lesson (free Gemini TTS quota is limited).")}</div>
+      <div class="row" style="margin:10px 0"><button class="btn line sm" id="dHowGroq">⚡ ${L("إزاي أجيب مفتاح Groq؟", "How to get Groq key?")}</button><button class="btn line sm" id="dHow">${L("مفتاح Gemini؟", "Gemini key?")}</button><button class="btn line sm" id="dTest">${L("اختبر المفتاح", "Test key")}</button></div><div id="dMsg" class="note" style="display:none"></div>
       <div class="row" style="margin-top:12px"><button class="btn" id="dSave">${L("حفظ", "Save")}</button>${first ? "" : `<button class="btn line" id="dClose">${L("إغلاق", "Close")}</button>`}</div>`, {close: false});
     const msg = (t, ok) => { const e = $("#dMsg", m.box); e.style.display = "block"; e.textContent = t; };
-    const saveKey = async () => { const k = $("#dKey", m.box).value.trim(); if (!k) return true; try { if (V.A && V.A.saveGeminiApiKey) { V.A.saveGeminiApiKey(k); await sleep(400); } await V.api("/api/settings/api-key", {api_key: k}); return true; } catch (e) { msg(L("المفتاح شكله مش صحيح. اضغط «إزاي أجيب المفتاح؟»", "The key looks invalid. Tap \"How do I get a key?\""), false); return false; } };
+    const saveKey = async () => {
+      const gk = $("#dGroqKey", m.box) ? $("#dGroqKey", m.box).value.trim() : "";
+      if (gk) {
+        try { await V.api("/api/settings/groq-key", {api_key: gk}); }
+        catch (e) { msg(L("مفتاح Groq شكله مش صحيح (لازم يبدأ بـ gsk_).", "Invalid Groq API key (must start with gsk_)."), false); return false; }
+      }
+      const k = $("#dKey", m.box).value.trim(); if (!k) return true; try { if (V.A && V.A.saveGeminiApiKey) { V.A.saveGeminiApiKey(k); await sleep(400); } await V.api("/api/settings/api-key", {api_key: k}); return true; } catch (e) { msg(L("المفتاح شكله مش صحيح. اضغط «إزاي أجيب المفتاح؟»", "The key looks invalid. Tap \"How do I get a key?\""), false); return false; } };
+    $("#dHowGroq", m.box).onclick = groqGuide;
     $("#dHow", m.box).onclick = keyGuide;
     $("#dTest", m.box).onclick = async () => { msg(L("بجرّب المفتاح...", "Testing key..."), true); if (!(await saveKey())) return; try { await V.api("/api/ai/test", {}); msg(L("المفتاح شغال والمستر جاهز.", "Key works — the teacher is ready."), true); } catch (e) { msg(e.code === "AI_SETUP" ? L("المفتاح مش مقبول، اتأكد إنك نسخته كامل.", "Key rejected — make sure you copied all of it.") : e.code === "AI_BUSY" ? L("الخدمة مشغولة دلوقتي، المفتاح غالبًا سليم.", "Service is busy; the key is probably fine.") : e.message, false); } };
     $("#dSave", m.box).onclick = async () => { const name = $("#dName", m.box).value.trim(); if (!name) return msg(L("اكتب اسمك الأول.", "Enter your name first."), false); if (!(await saveKey())) return;
@@ -155,6 +163,8 @@ function openSettings() {
       <button class="tile" id="sTut"><span class="num">05</span><span><span class="tt">${L("إعادة الجولة", "Replay tour")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
       ${V.A ? `<button class="tile" id="sRem"><span class="num">06</span><span><span class="tt">${L("تذكيرات المستر", "Study reminders")}: ${rem ? L("شغّالة", "ON") : L("مقفولة", "OFF")}</span></span><span class="ar">${V.ico("arrow")}</span></button>` : ""}
       <button class="tile" id="sFb"><span class="num">07</span><span><span class="tt">${L("رأيك يهمنا", "Send feedback")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
+      <button class="tile" id="sTheme"><span class="num">🎨</span><span><span class="tt">${L("ستايل الواجهة (الثيمات)", "UI Theme Switcher")}</span><span class="ds" style="display:block">${L("Aurora Bento · Cyber HUD · Solar Dark", "Aurora Bento · Cyber HUD · Solar Dark")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
+      <button class="tile" id="sDb"><span class="num">08</span><span><span class="tt">${L("قاعدة البيانات (المسجلين ورأيك)", "Database (Users & Feedback)")}</span><span class="ds" style="display:block">${L("شوف كل اللي سجّل اسمه وكل الآراء والتقييمات وصدّرها CSV.", "View registered users, feedback and export CSV.")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
     </div>`);
   const on = (id, fn) => { const e = $(id, m.box); if (e) e.onclick = fn; };
   on("#sData", async () => { m.close(); await dataForm(false); });
@@ -164,6 +174,8 @@ function openSettings() {
   on("#sTut", async () => { m.close(); await tutorial(true); });
   on("#sRem", () => { try { if (rem) V.A.cancelDailyReminder(); else { V.A.requestNotifications(); V.A.scheduleDailyReminder(10, 0); } } catch (e) {} V.store.set("v_reminders", rem ? 0 : 1); m.close(); V.toast(rem ? L("اتوقفت", "Turned off") : L("اتفعلت", "Turned on")); });
   on("#sFb", () => { m.close(); openFeedback(); });
+  on("#sTheme", () => { m.close(); V.theme && V.theme.openPicker(); });
+  on("#sDb", () => { m.close(); V.mods.admin && V.mods.admin.open(); });
 }
 function openFeedback() {
   let kind = "idea", rating = 0;
@@ -175,7 +187,7 @@ function openFeedback() {
   $$("#fK .chip", m.box).forEach(b => b.onclick = () => { kind = b.dataset.v; $$("#fK .chip", m.box).forEach(x => x.classList.toggle("on", x === b)); });
   $$("#fS .chip", m.box).forEach(b => b.onclick = () => { rating = +b.dataset.n; $$("#fS .chip", m.box).forEach(x => x.classList.toggle("on", +x.dataset.n <= rating)); });
   $("#fSend", m.box).onclick = async () => { const message = $("#fM", m.box).value.trim(); if (message.length < 3) return V.toast(L("اكتب رأيك بكلمتين على الأقل", "Write at least a few words")); $("#fSend", m.box).disabled = true;
-    try { const r = await V.api("/api/feedback", {kind, rating, message, contact: $("#fC", m.box).value.trim()}); m.close(); V.toast(r.remote ? L("وصل للمطوّر، شكرًا ليك", "Delivered — thank you") : L("اتسجّل وهيتبعت أول ما الخدمة تتفعل", "Saved; it will be sent once delivery is configured"), 3500); } catch (e) { $("#fSend", m.box).disabled = false; V.toast(e.message || "Error"); } };
+    try { const r = await V.api("/api/feedback", {kind, rating, message, contact: $("#fC", m.box).value.trim(), student_name: V.name()}); m.close(); V.toast(r.remote ? L("وصل للمطوّر، شكرًا ليك", "Delivered — thank you") : L("اتسجّل وهيتبعت أول ما الخدمة تتفعل", "Saved; it will be sent once delivery is configured"), 3500); } catch (e) { $("#fSend", m.box).disabled = false; V.toast(e.message || "Error"); } };
 }
 V.openSettings = openSettings; V.openFeedback = openFeedback; V.dataForm = dataForm;
 
@@ -187,17 +199,107 @@ const SECTIONS = () => [
   {id: "code", t: L("التعليم البرمجي", "Programming"), d: L("مسارات ولغات برمجة، دروس عملية، ملعب تجارب، واختبارات.", "Paths, languages, hands-on lessons, playground and tests."), open: () => V.mods.coding.open()},
   {id: "free", t: L("التعليم الحر", "Open Learning"), d: L("اختار لغة التعلم وكورسات في كل المواد، مع اختبارات إتقان وشهادة تقدير.", "Pick a language, take courses in every subject, mastery tests and a certificate."), open: () => V.mods.free.open()},
   {id: "ai", t: "Edu AI", d: L("اسأله أو صوّر له مسألة وهو يرد عليك.", "Ask a question or photograph a problem."), open: () => V.mods.eduai.open()},
+  {id: "calc", t: L("الآلة الحاسبة", "Calculator"), d: L("آلة VOLTAGE HYBRID العلمية المتطورة: كسور، دوال، تكامل، مشتقات وحل معادلات.", "VOLTAGE HYBRID scientific calculator: fractions, trig, calculus & equation solver."), open: () => V.mods.calc.open()},
   {id: "space", t: L("التعليم الفضائي", "Space Education"), d: L("ارتحل بصاروخ من الأرض عبر الكواكب والمجرات واتعلم في كل محطة.", "Fly a rocket from Earth through planets and galaxies."), open: () => V.mods.space.open()}
 ];
 V.hub = page => {
-  const name = V.name(); const now = new Date();
-  let hijri = ""; try { hijri = new Intl.DateTimeFormat(V.lang === "en" ? "en-u-ca-islamic-umalqura" : "ar-EG-u-ca-islamic-umalqura", {day: "numeric", month: "long", year: "numeric"}).format(now); } catch (e) {}
+  const name = V.name();
+  const now = new Date();
+  let hijri = "";
+  try { hijri = new Intl.DateTimeFormat(V.lang === "en" ? "en-u-ca-islamic-umalqura" : "ar-EG-u-ca-islamic-umalqura", {day: "numeric", month: "long", year: "numeric"}).format(now); } catch (e) {}
   const greg = new Intl.DateTimeFormat(V.lang === "en" ? "en-GB" : "ar-EG", {weekday: "long", day: "numeric", month: "long"}).format(now);
   const next = V.mods.islamic && V.mods.islamic.nextLine ? V.mods.islamic.nextLine() : null;
-  page.innerHTML = `<div class="kicker">VOLTAGE EDU AI · 1.0</div><h1>${name ? L(`أهلًا ${esc(name)}`, `Hello, ${esc(name)}`) : L("أهلًا بيك", "Welcome")}</h1><p class="sub">${esc(greg)}${hijri ? " · " + esc(hijri) : ""}</p>
-    ${next ? `<div class="box" style="margin-top:18px;display:flex;justify-content:space-between;align-items:center"><span class="mut small">${L("الصلاة القادمة", "NEXT PRAYER")}</span><b dir="ltr">${esc(next)}</b></div>` : ""}
-    <div class="list" id="hl">${SECTIONS().map((s, i) => V.tile(String(i + 1).padStart(2, "0"), s.t, s.d, `data-i="${i}"`)).join("")}</div>`;
-  $$("#hl .tile", page).forEach(b => b.onclick = () => V.enter(SECTIONS()[+b.dataset.i].open));
+  const rk = V.xp ? V.xp.rank() : {cur: {ico: "⚡", ar: "مبتدئ", en: "Starter", color: "#00f0ff"}, pct: 10, xp: 0};
+  const streak = V.xp ? V.xp.streak() : 1;
+
+  const bento = [
+    {id: "basic", span: "wide", ico: "🌍", col: "#00f0ff", t: L("كوكب الأرض · مناهج العالم", "Planet Earth · World Curricula"), d: L("لف الكوكب وابحث عن أي دولة وادخل منهجها!", "Spin Earth, search any country & open its curriculum"), fn: () => V.mods.school.openBasic()},
+    {id: "culture", span: "wide", ico: "🗽", col: "#ff6b35", t: L("التعليم الثقافي (سياحة 3D)", "Cultural Tourism 3D"), d: L("اختار دولة واتمشى في معالمها بمنظور اللاعب مع مستر!", "Walk through world landmarks in 3D POV with a guide"), fn: () => V.openGlobe ? V.openGlobe({mode: "culture"}) : V.mods.culture?.open()},
+    {id: "code", span: "", ico: "💻", col: "#22f5a0", t: L("التعليم البرمجي", "Programming"), d: L("مسارات ولغات · ملعب كود · سبورة", "Paths, languages & playground"), fn: () => V.mods.coding.open()},
+    {id: "exams", span: "", ico: "📄", col: "#0ea5e9", t: L("النماذج الاسترشادية", "Model Exams"), d: L("امتحانات مجمّعة وجاهزة للطباعة بعلامة مائية", "Compact printable exams with watermark"), fn: () => V.mods.exams && V.mods.exams.open()},
+    {id: "games", span: "", ico: "🎮", col: "#ff2e97", t: L("صالة الألعاب 3D", "3D Games Arcade"), d: L("3 ألعاب 3D POV + 6 ألعاب ذكية!", "3 POV Science Games + 6 smart games"), fn: () => V.mods.games && V.mods.games.open()},
+    {id: "lab", span: "", ico: "🧠", col: "#a855f7", t: L("مختبر المذاكرة", "Study Lab"), d: L("خرائط ذهنية · فلاش كاردز · بومودورو", "Mind Maps · Cards · Focus"), fn: () => V.mods.lab && V.mods.lab.open()},
+    {id: "calc", span: "", ico: "🧮", col: "#38bdf8", t: L("الآلة الحاسبة", "Calculator"), d: L("VOLTAGE HYBRID العلمية", "VOLTAGE HYBRID V3"), fn: () => V.mods.calc && V.mods.calc.open()},
+    {id: "ai", span: "", ico: "🤖", col: "#ffd166", t: "Edu AI", d: L("اسأل أو صوّر أي مسألة", "Ask or scan any problem"), fn: () => V.mods.eduai.open()},
+    {id: "azhar", span: "", ico: "📖", col: "#2dd4bf", t: L("التعليم الأزهري", "Azhari"), d: L("قرآن · شرعي · لغوي · علمي", "Full Azhari curriculum"), fn: () => V.mods.school.openAzhar()},
+    {id: "islam", span: "", ico: "🕌", col: "#f59e0b", t: L("التعليم الديني", "Islamic Hub"), d: L("صلاة · قرآن · أذكار · قبلة", "Prayers · Quran · Azkar"), fn: () => V.mods.islamic.open()},
+    {id: "free", span: "", ico: "🌍", col: "#818cf8", t: L("التعليم الحر", "Open Learning"), d: L("كورسات لغات ومهارات وشهادات", "Languages & open courses"), fn: () => V.mods.free.open()},
+    {id: "space", span: "", ico: "🚀", col: "#fb7185", t: L("التعليم الفضائي", "Space Journey"), d: L("رحلة تفاعلية عبر الكواكب", "Interactive space voyage"), fn: () => V.mods.space.open()}
+  ];
+
+  page.innerHTML = `
+    <div class="bento-hero" id="bhRank" style="--rk:${rk.cur.color}">
+      <div class="bh-top">
+        <div>
+          <div class="kicker">VOLTAGE EDU AI · v2</div>
+          <h1 class="bh-name">${name ? L(`أهلًا ${esc(name)}`, `Hey, ${esc(name)}`) : L("أهلًا بيك", "Welcome")}</h1>
+          <div class="bh-date">${esc(greg)}${hijri ? " · " + esc(hijri) : ""}</div>
+        </div>
+        <button class="bh-rank-pill" id="bhOpenProg">
+          <span class="bh-rico">${rk.cur.ico}</span>
+          <div>
+            <b>${V.lang === "en" ? rk.cur.en : rk.cur.ar}</b>
+            <small>${V.num(rk.xp)} XP · 🔥 ${V.num(streak)}</small>
+          </div>
+        </button>
+      </div>
+      <div class="prog bh-prog"><i style="width:${rk.pct}%"></i></div>
+      ${next ? `<div class="bh-prayer"><span>🕌 ${L("الصلاة القادمة", "Next Prayer")}</span><b dir="ltr">${esc(next)}</b></div>` : ""}
+    </div>
+
+    <div class="flags-marquee" aria-label="World flags">
+      <div class="flags-track">
+        ${((V.WORLD || []).slice(0, 14).concat((V.WORLD || []).slice(0, 14))).map(c =>
+          `<button class="flag-chip" data-fc="${c.id}" title="${esc(c.ar)}"><span>${c.flag}</span><small>${esc(V.lang === "en" ? c.en : c.ar)}</small></button>`
+        ).join("")}
+      </div>
+    </div>
+
+    <div class="quick-strip">
+      <button class="qs-pill" data-q="globe">🌍 ${L("الكوكب", "Earth")}</button>
+      <button class="qs-pill" data-q="culture">✈️ ${L("سياحة 3D", "Tour 3D")}</button>
+      <button class="qs-pill" data-q="exams">📄 ${L("النماذج", "Exams")}</button>
+      <button class="qs-pill" data-q="games">🎮 ${L("الألعاب", "Games")}</button>
+      <button class="qs-pill" data-q="focus">⏱️ ${L("تركيز", "Focus")}</button>
+      <button class="qs-pill" data-q="calc">🧮 ${L("الآلة", "Calc")}</button>
+      <button class="qs-pill" data-q="theme">🎨 ${L("الثيم", "Theme")}</button>
+      <button class="qs-pill" data-q="db">📊 ${L("القاعدة", "DB")}</button>
+    </div>
+
+    <div class="bento-grid">
+      ${bento.map((it, i) => `
+        <button class="b-card ${it.span}" data-bi="${i}" style="--bc:${it.col}">
+          <div class="b-glow"></div>
+          <div class="b-ico">${it.ico}</div>
+          <div class="b-meta">
+            <b>${esc(it.t)}</b>
+            <small>${esc(it.d)}</small>
+          </div>
+          <span class="b-arrow">${V.ico("arrow", 18)}</span>
+        </button>
+      `).join("")}
+    </div>
+  `;
+
+  $("#bhOpenProg", page).onclick = () => V.xp && V.xp.openProfile();
+  $$("[data-q]", page).forEach(b => b.onclick = () => {
+    const q = b.dataset.q;
+    if (q === "globe") V.openGlobe && V.openGlobe({mode: "school"});
+    else if (q === "culture") V.openGlobe && V.openGlobe({mode: "culture"});
+    else if (q === "exams") V.mods.exams && V.mods.exams.open();
+    else if (q === "games") V.enter(() => V.mods.games.open());
+    else if (q === "focus") V.mods.lab.open("focus");
+    else if (q === "calc") V.mods.calc.open();
+    else if (q === "theme") V.theme.cycle();
+    else if (q === "db") V.mods.admin.open();
+  });
+  $$("[data-fc]", page).forEach(b => b.onclick = () => {
+    const cid = b.dataset.fc;
+    const c = (V.WORLD || []).find(x => x.id === cid);
+    if (c && V.mods.culture && V.mods.culture.open) V.mods.culture.open(c);
+    else if (V.openGlobe) V.openGlobe({mode: "culture"});
+  });
+  $$("[data-bi]", page).forEach(b => b.onclick = () => V.enter(bento[+b.dataset.bi].fn));
   V.setTitle("");
 };
 V.home = () => { V.stack = []; V.cur = null; V.onBack = null; V.render(V.hub, {push: false}); };
@@ -206,12 +308,41 @@ V.home = () => { V.stack = []; V.cur = null; V.onBack = null; V.render(V.hub, {p
 async function boot() {
   V.updateBar();
   $("#backBtn").onclick = () => V.back(); $("#homeBtn").onclick = () => { if (V.onHome && V.onHome() === true) return; V.home(); };
-  $("#settingsBtn").onclick = openSettings; $("#feedbackBtn").onclick = openFeedback;
+  $("#settingsBtn").onclick = openSettings;
+  if ($("#themeOrb")) $("#themeOrb").onclick = () => V.theme && V.theme.cycle();
+  const vo = $("#voiceOrb");
+  if (vo) {
+    const modes = ["gemini"];
+    const meta = {
+      egyptian: ["🇪🇬", "صوت مصري عامي (NAMAA / EGTTS)"],
+      neural: ["🎙️", "صوت مصري سلس (edge-tts)"],
+      fast:   ["⚡", "صوت فوري من الجهاز حسب الدولة"],
+      gemini: ["✨", "صوت Gemini الذكي"]
+    };
+    const syncVo = () => {
+      const m = "gemini";
+      const [ico, lbl] = meta[m] || meta.neural;
+      vo.textContent = ico;
+      vo.title = lbl;
+      vo.classList.toggle("is-gem", m === "gemini");
+    };
+    syncVo();
+    vo.onclick = () => {
+      const cur = "gemini";
+      const nxt = modes[(modes.indexOf(cur) + 1) % modes.length];
+      V.voice && V.voice.setMode ? V.voice.setMode(nxt) : V.store.set("v_voice_mode", nxt);
+      syncVo();
+      V.toast && V.toast("صوت Gemini TTS فقط — تحميل مسبق وإعادة محاولة تلقائية", 2200);
+    };
+  }
+  $("#feedbackBtn").onclick = openFeedback;
+  initLivingBg();
   addEventListener("keydown", e => { if (e.key === "Escape") V.back(); });
   try { const st = await V.api("/api/status"); V.vc = st.version_code || 0; V.ver = st.version || ""; } catch (e) {}
   try { V.cfg = await V.api("/api/config"); } catch (e) { V.cfg = {}; }
-  await applyFullOta();
+  /* Auto-OTA disabled on boot so local V2 Neon files are never overwritten by older GitHub OTA */
   await V.playIntro();
+  await showDevCredit();
   if (!V.store.get("v_lang_set")) await askLanguage();
   await askNotifications(); await checkUpdates(); await V.api("/api/config").then(c => V.cfg = c).catch(() => {}); await checkFixed(); await tutorial(false);
   if (!V.store.get("v_profile_done")) await dataForm(true);
@@ -226,5 +357,90 @@ window.voltageHardwareBack = () => {
   if (V.onBack || V.stack.length) { V.back(); return "handled"; }
   return "exit";
 };
+
+/* ---------- Living animated canvas background (#bgLife) ---------- */
+function initLivingBg() {
+  const cv = document.getElementById("bgLife");
+  if (!cv || cv._running) return;
+  cv._running = true;
+  const ctx = cv.getContext("2d", { alpha: true });
+  let w = 0, h = 0;
+  const resize = () => {
+    w = Math.max(240, Math.floor(window.innerWidth * 0.6));
+    h = Math.max(240, Math.floor(window.innerHeight * 0.6));
+    cv.width = w;
+    cv.height = h;
+  };
+  resize();
+  window.addEventListener("resize", resize, { passive: true });
+  const orbs = Array.from({length: 10}, () => ({
+    x: Math.random(), y: Math.random(),
+    r: 1.5 + Math.random() * 2.2,
+    vx: (Math.random() - 0.5) * 0.0014,
+    vy: (Math.random() - 0.5) * 0.0014,
+    col: ["#00f0ff", "#a855f7", "#38f59a", "#ff6b35", "#ffd166"][Math.floor(Math.random() * 5)]
+  }));
+  let last = 0;
+  function draw(ts) {
+    requestAnimationFrame(draw);
+    if (document.hidden || ts - last < 95) return; // ~10fps ultra-lightweight ambient motion
+    last = ts;
+    ctx.clearRect(0, 0, w, h);
+    for (let i = 0; i < orbs.length; i++) {
+      const o = orbs[i];
+      o.x = (o.x + o.vx + 1) % 1;
+      o.y = (o.y + o.vy + 1) % 1;
+      ctx.fillStyle = o.col;
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath();
+      ctx.arc(o.x * w, o.y * h, o.r, 0, 6.283);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  requestAnimationFrame(draw);
+}
+
+
+function groqGuide() {
+  const m = V.modal(`
+    <div class="kicker">GROQ API KEY · مجاني وسريع</div>
+    <h2>${L("إزاي تجيب مفتاح Groq في 30 ثانية؟", "How to get a free Groq key?")}</h2>
+    <div class="prose" style="margin:10px 0 16px;line-height:1.9">
+      <ol>
+        <li>${L("اضغط على الزرار تحت وافتح <b>console.groq.com/keys</b>.", "Tap the button below to open <b>console.groq.com/keys</b>.")}</li>
+        <li>${L("سجّل دخول بحساب Google بتاعك (مجاني من غير فيزا).", "Sign in with Google (free, no card needed).")}</li>
+        <li>${L("اضغط <b>Create API Key</b> واكتب اسم مثلاً <code>VOLTAGE</code>.", "Tap <b>Create API Key</b> and name it <code>VOLTAGE</code>.")}</li>
+        <li>${L("انسخ المفتاح اللي بيبدأ بـ <b><code>gsk_...</code></b> وحطه في خانة <b>مفتاح Groq</b> ودوس حفظ.", "Copy the <b><code>gsk_...</code></b> key, paste it into the Groq field, and Save.")}</li>
+      </ol>
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <a class="btn" href="https://console.groq.com/keys" target="_blank" rel="noopener">🌐 ${L("افتح موقع Groq", "Open Groq Console")}</a>
+      <button class="btn line" id="gqOk">${L("تمام", "Got it")}</button>
+    </div>
+  `);
+  $("#gqOk", m.box).onclick = () => m.close();
+}
+
+
+/* ── Developer Credit Announcement right after Intro (v2) ── */
+function showDevCredit() {
+  return new Promise(res => {
+    const m = V.modal(`
+      <div style="text-align:center;padding:12px 6px">
+        <div style="font-size:44px;margin-bottom:8px">⚡</div>
+        <div class="kicker" style="letter-spacing:2px;color:#7ef9ff">VOLTAGE EDU AI · v2</div>
+        <h2 style="margin:10px 0 8px;font-size:22px;line-height:1.5">تم تطوير هذا البرنامج بواسطة <span style="color:#38f59a">Malek</span></h2>
+        <p style="font-size:14px;font-weight:800;color:#fbbf24;letter-spacing:0.6px;margin:8px 0 14px;direction:ltr">
+          An official member in<br>DUBAI CHAMBER MAKE AN AI AGENT
+        </p>
+        <div style="font-size:20px;font-weight:900;color:#fff;margin:8px 0 20px">ادعولي! 🤲</div>
+        <button class="btn block" id="devGoBtn">دخول إلى البرنامج ←</button>
+      </div>
+    `, { close: false, onClose: res });
+    $("#devGoBtn", m.el).onclick = () => m.close();
+  });
+}
+
 window.addEventListener("load", boot);
 })();

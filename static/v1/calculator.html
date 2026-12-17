@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>VOLTAGE HYBRID</title>
+<meta name="claude:search" content="VOLTAGE HYBRID, an original black scientific calculator with a ClassWiz-style key layout. An animated unboxing leads to a working calculator: fractions, trig, logs, roots, factorial, permutations, integrals, derivatives, equation solver, memory variables, shift and alpha keys, menus.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:#0b0c0f;color:#e8eaee;font:16px/1.4 "Chakra Petch",system-ui,sans-serif}
+.stage{position:relative;height:100svh;min-height:640px;overflow:hidden;background:radial-gradient(ellipse 70% 55% at 50% 0,#1d2d4a 0,#090c14 60%,#05060b 100%);--f:1}
+.desk{position:absolute;left:0;right:0;bottom:0;height:60px;background:linear-gradient(#1a1c21,#050506)}
+.bx,.lid{position:absolute;left:50%;background:linear-gradient(160deg,#2b2e34,#121316);box-shadow:0 30px 60px #000a,inset 0 1px #ffffff18;transition:transform 1.6s cubic-bezier(.6,0,.2,1),opacity 1.4s}
+.bx{bottom:30px;width:460px;height:440px;margin-left:-230px;z-index:2;border-radius:4px}
+.lid{bottom:470px;width:480px;height:90px;margin-left:-240px;z-index:3;border-radius:4px 4px 0 0;display:flex;align-items:center;justify-content:center;border-top:2px solid #38c8d8;font-weight:700;font-size:26px;letter-spacing:.14em}
+.calc{position:absolute;left:50%;bottom:50px;margin-left:-175px;width:350px;z-index:1;transform-origin:50% 100%;transition:transform 2s cubic-bezier(.5,0,.2,1);transform:scale(calc(.5*var(--f)));pointer-events:none}
+.s2 .lid,.s3 .lid,.s4 .lid,.s5 .lid{transform:translate(480px,-6px) rotate(3deg)}
+.s3 .calc{transform:translateY(-300px) scale(calc(.55*var(--f)))}
+.s4 .calc{transform:translateY(-90px) scale(calc(.75*var(--f)));z-index:4}
+.s5 .calc{transform:scale(var(--f));z-index:4;pointer-events:auto}
+.s5 .bx{opacity:0;transform:translateY(80px)}.s5 .lid{opacity:0}
+.body{background:linear-gradient(#eceef1,#aeb3bb);padding:7px 7px 22px;border-radius:34px 34px 52px 52px;box-shadow:0 40px 70px #000c}
+.face{background:#111214 repeating-linear-gradient(45deg,#ffffff06 0 2px,transparent 2px 4px);border-radius:28px 28px 44px 44px;padding:14px 13px 15px}
+.hd{display:flex;justify-content:space-between;align-items:flex-start;margin:0 2px 8px}
+.brand{font-weight:700;font-size:21px;letter-spacing:.12em;line-height:1}.brand small{display:block;font:normal 11px "Share Tech Mono",monospace;color:#38c8d8;letter-spacing:.3em;margin-top:5px}
+.sol{width:128px;height:46px;border-radius:3px;background:repeating-linear-gradient(90deg,#2a1214 0 31px,#120708 31px 32px);border:2px solid #050505;box-shadow:inset 0 0 12px #000}
+.lcd{height:112px;background:#c4cdb8;border-radius:5px;border:4px solid #050606;box-shadow:0 0 0 3px #1b1c1f,inset 0 3px 8px #0005;padding:4px 8px;font-family:"Share Tech Mono",ui-monospace,monospace;color:#1a2217;display:flex;flex-direction:column;justify-content:space-between;position:relative;overflow:hidden;margin:0 2px 12px}
+.ind{font-size:10px;display:flex;gap:7px;opacity:.85;min-height:12px}
+.ex{font-size:15px;white-space:nowrap;overflow:hidden;direction:rtl;text-align:left;min-height:20px}.ex span{direction:ltr;unicode-bidi:embed}
+.cr{display:inline-block;width:2px;height:14px;background:#1a2217;vertical-align:middle;animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
+.rs{font-size:25px;text-align:right;line-height:1;white-space:nowrap;overflow:hidden}
+.menu{position:absolute;inset:0;background:#c4cdb8;padding:4px 8px;font-size:13px;overflow:auto}
+.menu div{padding:1px 4px;cursor:pointer;white-space:nowrap}.menu div.on{background:#1a2217;color:#c4cdb8}
+.top{display:grid;grid-template-columns:38px 38px 1fr 38px 38px;align-items:end;gap:6px;margin:0 4px 6px}
+.rb{display:flex;flex-direction:column;align-items:center}.rb .lg{width:100%;justify-content:center;gap:3px}
+.rb button{width:34px;height:26px;border-radius:50%;border:0;background:radial-gradient(circle at 40% 30%,#f4f5f7,#6b7078 70%,#2a2c30);box-shadow:0 3px 0 #000;cursor:pointer;font:700 8px "Chakra Petch";color:#111}
+.dp{justify-self:center;width:96px;height:64px;display:grid;grid-template:1fr 1fr 1fr/1fr 1fr 1fr;border-radius:50%;background:radial-gradient(#9da1a8,#34363b);padding:4px;box-shadow:0 3px 0 #000}
+.dp button{border:0;background:transparent;color:#111;font-size:11px;cursor:pointer;padding:0}.dp .u{grid-area:1/2}.dp .d{grid-area:3/2}.dp .l{grid-area:2/1}.dp .r{grid-area:2/3}.dp .o{grid-area:2/2;background:#202226;color:#ddd;border-radius:50%;font:700 8px "Chakra Petch"}
+.pad{display:grid;gap:5px 5px;margin:0 2px 6px}.sci{grid-template-columns:repeat(6,1fr)}.num{grid-template-columns:repeat(5,1fr);gap:7px 8px}
+.k{display:flex;flex-direction:column}.w2{grid-column:span 2}
+.lg{height:12px;display:flex;justify-content:space-between;font-size:8.5px;font-weight:700;line-height:12px;padding:0 1px;white-space:nowrap}.lg b{color:#e8a33d}.lg u{color:#38c8d8;text-decoration:none}
+.k button{height:27px;border:0;border-radius:6px 6px 9px 9px;font:700 11.5px "Chakra Petch",sans-serif;color:#eceef1;background:linear-gradient(#34363c,#1c1d21);box-shadow:0 3px 0 #000,inset 0 1px #ffffff22;cursor:pointer;padding:0}
+.num .k button{height:33px;font-size:15px}
+.k button:active,.rb button:active{transform:translateY(2px)}
+.k.f button{color:#d6dae0}.k.num button{background:linear-gradient(#f2f3f5,#b9bdc4);color:#15171b}.k.blu button{background:linear-gradient(#2d58c9,#162f7a);color:#fff}.k.eq button{background:linear-gradient(#f2f3f5,#b9bdc4);color:#15171b;font-size:19px}
+button:focus-visible{outline:2px solid #38c8d8;outline-offset:2px}
+.bootword{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 25px "Share Tech Mono",monospace;letter-spacing:.18em;color:#1a2217;animation:vi 1.15s cubic-bezier(.2,.8,.2,1) both}
+.bootword.out{animation:vo .9s ease-in both}
+@keyframes vi{0%{opacity:0;transform:translateY(35px) scale(.82);filter:blur(5px)}65%{opacity:1;transform:translateY(-3px) scale(1.03)}100%{opacity:1;transform:none}}
+@keyframes vo{0%{opacity:1}100%{opacity:0;transform:translateY(-35px) scale(.82);filter:blur(5px)}}
+@media (prefers-reduced-motion:reduce){.calc,.bx,.lid{transition:none}}
+</style></head><body>
+<div class="stage s1" id="stage">
+<div class="lid">VOLTAGE HYBRID</div><div class="bx"></div>
+<div class="calc"><div class="body"><div class="face">
+<div class="hd"><div class="brand">VOLTAGE<small>HYBRID</small></div><div class="sol"></div></div>
+<div class="lcd" id="lcd"></div>
+<div class="top">
+<div class="rb"><div class="lg"><b>SHIFT</b></div><button id="bsh" aria-label="SHIFT"></button></div>
+<div class="rb"><div class="lg"><u>ALPHA</u></div><button id="bal" aria-label="ALPHA"></button></div>
+<div class="dp"><button class="u" data-k="up">▲</button><button class="l" data-k="l">◀</button><button class="o" data-k="ok">OK</button><button class="r" data-k="r">▶</button><button class="d" data-k="down">▼</button></div>
+<div class="rb"><div class="lg"><b>SETUP</b></div><button data-k="menu" aria-label="MENU"></button></div>
+<div class="rb"><div class="lg"><b>ON</b></div><button data-k="on" aria-label="ON"></button></div>
+</div>
+<div class="pad sci" id="sci"></div><div class="pad num" id="num"></div>
+</div></div></div>
+<div class="desk"></div></div>
+<script>
+const SCI=`OPTN|optn|||||f;CALC|calc|SOLVE|solve|＝|＝|f;||||||w2;∫|∫(|||||f;d/dx|d/dx(|||||f;a/b|/|a b/c|⌟|||f;√|√(|∛|∛(|||f;x²|^2|x³|^3|||f;xⁿ|^|ⁿ√|ˣ√(|||f;log|log(|10ˣ|10^(|||f;ln|ln(|eˣ|ℯ^(|||f;(−)|−|||A|A|f;°|°|′|′|B|B|f;x⁻¹|^(-1)|x!|!|C|C|f;sin|sin(|sin⁻¹|asin(|D|D|f;cos|cos(|cos⁻¹|acos(|E|E|f;tan|tan(|tan⁻¹|atan(|F|F|f;STO|sto|RCL|rcl|||f;ENG|eng|||||f;(|(|Abs|abs(|X|X|f;)|)|,|,|Y|Y|f;S⇔D|sd|||||f;M+|m+|M−|m-|M|M|f`;
+const NUM=`7|7|CONST|const|||num;8|8|||||num;9|9|||||num;DEL|del|||||blu;AC|ac|OFF|off|||blu;4|4|||||num;5|5|||||num;6|6|||||num;×|×|nPr|ᴘ|||num;÷|÷|nCr|ᴄ|||num;1|1|||||num;2|2|||||num;3|3|||||num;+|+|||||num;−|−|||||num;0|0|||||num;.|.|Ran#|Ran#|||num;×10ˣ|×10^(|π|π|e|ℯ|num;Ans|Ans|||||num;=|=|||||eq`;
+const $=s=>document.getElementById(s),lcd=$('lcd');
+function build(str,host){str.split(';').forEach(r=>{const p=r.split('|'),k={l:p[0],i:p[1],sl:p[2],si:p[3],al:p[4],ai:p[5],c:p[6]},d=document.createElement('div');
+ d.className='k '+(k.c||'');if(!k.l){host.appendChild(d);return}
+ d.innerHTML=(k.sl||k.al?`<div class="lg"><b>${k.sl||''}</b><u>${k.al||''}</u></div>`:'<div class="lg"></div>')+`<button type="button" aria-label="${k.l}">${k.l}</button>`;
+ d.querySelector('button').onclick=()=>press(k);host.appendChild(d)})}
+build(SCI,$('sci'));build(NUM,$('num'));
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>press({i:b.dataset.k}));
+$('bsh').onclick=()=>press({i:'sh'});$('bal').onclick=()=>press({i:'al'});
+let ex='',cp=0,res='',err='',sh=0,al=0,sto=0,rcl=0,on=0,hist=[],ans=0,ang=0,fm=0,eng=0,menu=null,je=0,fr=0,hi=-1,hv=0,lastv=null;
+const V={};'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').forEach(c=>V[c]=0);
+const KF=[Math.PI/180,1,Math.PI/200];
+const fact=x=>{if(x<0||x>170||!Number.isInteger(x))throw'Math ERROR';let z=1;for(let i=2;i<=x;i++)z*=i;return z};
+function post(s,op,fn){let i;while((i=s.indexOf(op))>0){let j=i-1;if(s[j]===')'){let d=0;for(;j>=0;j--){if(s[j]===')')d++;else if(s[j]==='('&&--d===0)break}while(j>0&&/\w/.test(s[j-1]))j--}else{while(j>0&&/[\w.]/.test(s[j-1]))j--}s=s.slice(0,j)+fn+'('+s.slice(j,i)+')'+s.slice(i+1)}return s}
+function ev(src,o={}){let s=src,n=0;for(const c of s){if(c=='(')n++;if(c==')')n--}s+=')'.repeat(Math.max(0,n));
+ s=s.replace(/∫\(/g,'integ(X=>').replace(/d\/dx\(/g,'deriv(X=>').replace(/RanInt#\(/g,'randint(').replace(/Ran#/g,'rand()')
+  .replace(/π/g,'(Kpi)').replace(/ℯ/g,'(Ke)').replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-').replace(/\^/g,'**').replace(/√\(/g,'sqrt(').replace(/∛\(/g,'cbrt(')
+  .replace(/(\d+(?:\.\d+)?)°(?:(\d+(?:\.\d+)?)′)?(?:(\d+(?:\.\d+)?)″)?/g,(m,d,a,b)=>`(${d}+${a||0}/60+${b||0}/3600)`)
+  .replace(/(\d+)⌟(\d+)\/(\d+)/g,'($1+$2/$3)')
+  .replace(/(\d+(?:\.\d+)?|[A-Z]|Ans)ᴘ(\d+(?:\.\d+)?|[A-Z]|Ans)/g,'npr($1,$2)').replace(/(\d+(?:\.\d+)?|[A-Z]|Ans)ᴄ(\d+(?:\.\d+)?|[A-Z]|Ans)/g,'ncr($1,$2)')
+  .replace(/(\d+(?:\.\d+)?|[A-Z]|\([^()]*\))ˣ√\(/g,'root($1,');
+ s=post(post(s,'!','fact'),'%','pct');
+ s=s.replace(/(^|[(,])-/g,(m,p)=>p+'0-').replace(/(\d|\)|\b(?:Ans|[A-Z])\b)(?=\s*(?:\(|[A-Za-z]))/g,'$1*');
+ const k=KF[ang],F={sin:x=>Math.sin(x*k),cos:x=>Math.cos(x*k),tan:x=>Math.tan(x*k),asin:x=>Math.asin(x)/k,acos:x=>Math.acos(x)/k,atan:x=>Math.atan(x)/k,sinh:Math.sinh,cosh:Math.cosh,tanh:Math.tanh,
+ log:(a,b)=>b===undefined?Math.log10(a):Math.log(b)/Math.log(a),ln:Math.log,sqrt:Math.sqrt,cbrt:Math.cbrt,abs:Math.abs,root:(n,x)=>x<0&&n%2?-Math.pow(-x,1/n):Math.pow(x,1/n),fact,pct:x=>x/100,
+ npr:(a,b)=>fact(a)/fact(a-b),ncr:(a,b)=>fact(a)/(fact(b)*fact(a-b)),rand:()=>Math.floor(Math.random()*1000)/1000,randint:(a,b)=>a+Math.floor(Math.random()*(b-a+1)),
+ integ:(f,a,b)=>{const N=2000,h=(b-a)/N;let t=f(a)+f(b);for(let i=1;i<N;i++)t+=f(a+i*h)*(i%2?4:2);return t*h/3},deriv:(f,x)=>{const h=1e-5*Math.max(1,Math.abs(x));return(f(x+h)-f(x-h))/(2*h)},
+ Kpi:Math.PI,Ke:Math.E,Ans:ans,...V,...o};
+ let v;try{v=new Function(...Object.keys(F),'return '+s)(...Object.values(F))}catch(e){if(typeof e==='string')throw e;throw'Syntax ERROR'}
+ if(typeof v!=='number')throw'Syntax ERROR';if(!isFinite(v))throw'Math ERROR';return v}
+function solve(){const[l,r]=ex.split('＝');if(r===undefined)throw'Syntax ERROR';const g=x=>ev(l,{X:x})-ev(r,{X:x});
+ for(const x0 of[V.X||1,1,-1,5,-5,.1,10,-10]){try{let x=x0;for(let i=0;i<80;i++){const h=1e-6*Math.max(1,Math.abs(x)),d=(g(x+h)-g(x-h))/(2*h);if(!d||!isFinite(d))break;const nx=x-g(x)/d;if(Math.abs(nx-x)<1e-12*Math.max(1,Math.abs(x))){x=nx;break}x=nx}if(Math.abs(g(x))<1e-8)return x}catch(e){}}
+ throw'Math ERROR'}
+function fmt(v){if(eng&&v!==0){const e=Math.floor(Math.log10(Math.abs(v))/3)*3;return(+(v/10**e).toPrecision(8))+(e?'×10^'+e:'')}
+ if(fm==3)return v.toExponential(4).replace(/e\+?/,'×10^');if(fm)return v.toFixed(fm==1?2:4);return String(parseFloat(v.toPrecision(10))).replace(/e\+?/,'×10^')}
+function frac(v){const sg=v<0?'-':'';let x=Math.abs(v),h1=1,h0=0,k1=0,k0=1,b=x;
+ for(let n=0;n<25;n++){const a=Math.floor(b);[h1,h0]=[a*h1+h0,h1];[k1,k0]=[a*k1+k0,k1];if(k1>10000)return null;if(Math.abs(x-h1/k1)<1e-9)break;b=1/(b-a);if(!isFinite(b))break}
+ if(Math.abs(x-h1/k1)>1e-9)return null;if(k1==1)return sg+h1;const w=Math.floor(h1/k1);return sg+(w?w+' '+(h1-w*k1):h1)+'/'+k1}
+const esc=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+function draw(){if(!on){lcd.innerHTML='';return}
+ const sm=[sh?'S':'',al?'A':'',sto?'STO':'',rcl?'RCL':'',V.M?'M':'',['DEG','RAD','GRA'][ang],fm==3?'SCI':fm?'FIX':'',eng?'ENG':'',fr?'a/b':''].filter(Boolean).map(t=>`<span>${t}</span>`).join('');
+ let h=`<div class="ind">${sm}</div><div class="ex"><span>${esc(ex.slice(0,cp))}<i class="cr"></i>${esc(ex.slice(cp))}</span></div><div class="rs">${err||res}</div>`;
+ if(menu)h+=`<div class="menu">${menu.t.map((t,i)=>`<div class="${menu.s==i?'on':''}" data-i="${i}">${menu.nn?'':(i+1)+':'}${t}</div>`).join('')}</div>`;
+ if(hv)h+=`<div class="menu">${hist.length?hist.slice(-6).reverse().map((e,i)=>`<div data-h="${hist.length-1-i}">${esc(e.e)}=${e.r}</div>`).join(''):'<div>No history yet</div>'}</div>`;
+ lcd.innerHTML=h;lcd.querySelectorAll('[data-i]').forEach(d=>d.onclick=()=>pick(+d.dataset.i));
+ lcd.querySelectorAll('[data-h]').forEach(d=>d.onclick=()=>{ex=hist[+d.dataset.h].e;cp=ex.length;res='';je=0;hv=0;draw()})}
+function pick(i){const m=menu;menu=null;if(m.fn)m.fn(i);draw()}
+function ins(t){if(je){je=0;res='';if(/^(\+|−|×|÷|\^.*|\/|ᴘ|ᴄ)$/.test(t)){ex='Ans';cp=3}else{ex='';cp=0}}ex=ex.slice(0,cp)+t+ex.slice(cp);cp+=t.length}
+const DEL=/(×10\^\(|10\^\(|ℯ\^\(|RanInt#\(|Ran#|d\/dx\(|[a-z]+\(|∫\(|√\(|∛\(|ˣ√\(|Ans|.)$/;
+const OPTN=[['sinh','sinh('],['cosh','cosh('],['tanh','tanh('],['″ (seconds)','″'],['RanInt#','RanInt#('],['Ran#','Ran#']];
+const CONST=[['c  speed of light','(299792458)'],['g  gravity','(9.80665)'],['h  Planck','(6.62607015×10^(-34))'],['NA  Avogadro','(6.02214076×10^23)'],['e  charge','(1.602176634×10^(-19))'],['k  Boltzmann','(1.380649×10^(-23))'],['G  gravitation','(6.6743×10^(-11))']];
+function press(k){let a=k.i;
+ if(!on&&a!=='on')return;
+ if(menu){if(/^[1-9]$/.test(a)&&+a<=menu.t.length&&!menu.nn)pick(+a-1);else if(a==='up'||a==='down'){menu.s=(menu.s+(a==='down'?1:menu.t.length-1))%menu.t.length;draw()}else if(a==='ok')pick(menu.s);else if(a==='ac'||a==='del'||a==='menu'){menu=null;draw()}return}
+ if(hv){if(a==='ac'||a==='hist'||a==='menu'){hv=0}draw();return}
+ if(a==='sh'){sh=!sh;draw();return}if(a==='al'){al=!al;draw();return}
+ const wasSh=sh;if(sh&&k.si)a=k.si;else if(al&&k.ai)a=k.ai;
+ if(wasSh&&a==='menu')a='setup';sh=al=0;
+ if(err&&a!=='ac'&&a!=='on'){err='';ex='';cp=0}
+ if(a==='sto'){sto=1;rcl=0;draw();return}if(a==='rcl'){rcl=1;sto=0;draw();return}
+ if((sto||rcl)&&/^[A-Z]$/.test(a)){if(sto)V[a]=ans;else ins('('+fmt(V[a]).replace('×10^','×10^')+')');sto=rcl=0;draw();return}
+ sto=rcl=0;
+ try{
+ if(a==='on'){boot();return}
+ else if(a==='off'){const w=document.createElement('div');w.className='bootword out';w.textContent='VOLTAGE';lcd.appendChild(w);setTimeout(()=>{on=0;draw()},900);return}
+ else if(a==='ac'){ex=res=err='';cp=0;je=0;fr=0;hi=-1}
+ else if(a==='del'){if(je){je=0;res=''}const L=ex.slice(0,cp),m=L.match(DEL);if(m){const n=L.slice(0,-m[0].length);ex=n+ex.slice(cp);cp=n.length}}
+ else if(a==='menu'){menu={s:0,t:['Calculate','Base-N view of Ans'],fn:i=>{if(i==1){const n=Math.trunc(ans);menu={nn:1,s:0,t:['DEC '+n,'HEX '+(n>>>0).toString(16).toUpperCase(),'BIN '+(n>>>0).toString(2),'OCT '+(n>>>0).toString(8)],fn:null}}}}}
+ else if(a==='setup'){menu={s:ang,t:['Angle: Degree','Angle: Radian','Angle: Gradian','Number: Norm','Number: Fix 2','Number: Fix 4','Number: Sci 4'],fn:i=>{if(i<3)ang=i;else fm=i-3}}}
+ else if(a==='optn'){menu={s:0,t:OPTN.map(o=>o[0]),fn:i=>ins(OPTN[i][1])}}
+ else if(a==='const'){menu={s:0,t:CONST.map(o=>o[0]),fn:i=>ins(CONST[i][1])}}
+ else if(a==='hist'){hv=1}
+ else if(a==='eng'){eng=!eng;if(je&&lastv!==null)res=fmt(lastv)}
+ else if(a==='sd'){if(lastv!==null&&je){fr=!fr;const f=fr?frac(lastv):null;res=f||fmt(lastv);if(fr&&!f)fr=0}}
+ else if(a==='m+'||a==='m-'){const v=je?ans:ev(ex);V.M+=a==='m+'?v:-v}
+ else if(a==='l'||a==='r'){if(je){je=0;res='';cp=ex.length}cp=Math.max(0,Math.min(ex.length,cp+(a==='l'?-1:1)))}
+ else if(a==='up'||a==='down'){if(hist.length){hi=a==='up'?(hi<0?hist.length-1:Math.max(0,hi-1)):Math.min(hist.length-1,hi+1);ex=hist[hi].e;cp=ex.length;res='';je=0}}
+ else if(a==='solve'){const x=solve();V.X=x;ans=x;lastv=x;res='X='+fmt(x);je=1;try{window.parent&&window.parent!==window&&window.parent.postMessage({type:'voltage-calc-result',expr:ex,result:res,value:x},'*')}catch(_){}}
+ else if(a==='='||a==='calc'){const v=ev(ex);hist.push({e:ex,r:fmt(v)});ans=v;lastv=v;res=fmt(v);fr=0;je=1;hi=-1;try{window.parent&&window.parent!==window&&window.parent.postMessage({type:'voltage-calc-result',expr:ex,result:res,value:v},'*')}catch(_){}}
+ else ins(a)
+ }catch(e){err=typeof e==='string'?e:'Syntax ERROR';je=0}
+ draw()}
+function boot(){on=1;ex=res=err='';cp=0;je=0;draw();lcd.insertAdjacentHTML('beforeend','<div class="bootword">VOLTAGE</div>');setTimeout(()=>{const w=lcd.querySelector('.bootword');if(w)w.remove();draw()},1450)}
+function F(){const s=$('stage');s.style.setProperty('--f',Math.min(1,(innerWidth-12)/370,(s.clientHeight-80)/770))}F();addEventListener('resize',F);
+const __params=new URLSearchParams(location.search);
+let __timers=[];
+const __skipBtn=document.createElement('button');
+__skipBtn.textContent='تخطي الانترو ⏭';
+__skipBtn.style.cssText='position:fixed;top:14px;right:14px;z-index:99;padding:8px 16px;border-radius:999px;border:1px solid #38c8d888;background:rgba(15,20,30,.75);backdrop-filter:blur(10px);color:#7ef9ff;font:700 13px "Chakra Petch",sans-serif;cursor:pointer;box-shadow:0 0 18px #38c8d844';
+function __instant(){__timers.forEach(clearTimeout);__timers=[];$('stage').className='stage s5';__skipBtn.remove();if(!on){on=1;ex=res=err='';cp=0;je=0;draw()}}
+__skipBtn.onclick=__instant;
+if(__params.get('embed')==='1'||__params.get('instant')==='1'){__instant();}
+else{document.body.appendChild(__skipBtn);[0,2200,4600,6600,8600].forEach((t,i)=>__timers.push(setTimeout(()=>{$('stage').className='stage s'+(i+1)},t+(i?0:30))));__timers.push(setTimeout(()=>{__skipBtn.remove();boot()},10800));draw();}
+addEventListener('message',ev=>{const d=ev.data;if(!d||typeof d!=='object')return;if(d.type==='voltage-calc-prefill'&&typeof d.expr==='string'){if(!on)__instant();ex=d.expr;cp=ex.length;res='';err='';je=0;draw()}else if(d.type==='voltage-calc-instant'){__instant()}});
+</script></body></html>
