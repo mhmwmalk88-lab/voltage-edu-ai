@@ -104,45 +104,12 @@ public class MainActivity extends Activity {
         startApplication(savedKey, savedUpdateUrl);
     }
 
+    private static final String REMOTE_APP_URL = "http://78.154.103.30:13395";
+
     private void startApplication(String apiKey, String updateManifestUrl) {
+        // The app now opens the hosted VOLTAGE website directly; no local Flask copy.
         showSplash();
-
-        try {
-            if (!Python.isStarted()) {
-                Python.start(new AndroidPlatform(this));
-            }
-
-            Python py = Python.getInstance();
-
-            PyObject environment = py.getModule("os").get("environ");
-
-            environment.callAttr("__setitem__", "VOLTAGE_DATA_DIR",
-                getFilesDir().getAbsolutePath());
-
-            if (!apiKey.isEmpty()) {
-                environment.callAttr("__setitem__", "GEMINI_API_KEY", apiKey);
-            }
-            if (updateManifestUrl != null && !updateManifestUrl.isEmpty()) {
-                environment.callAttr("__setitem__", "VOLTAGE_UPDATE_MANIFEST_URL", updateManifestUrl);
-            }
-
-            new Thread(() -> {
-                try {
-                    py.getModule("app").callAttr("start_server");
-                } catch (Exception e) {
-                    handler.post(() -> Toast.makeText(this,
-                        "التطبيق واجه مشكلة في بدء التشغيل. اقفل التطبيق وافتحه مرة تانية.",
-                        Toast.LENGTH_LONG).show());
-                }
-            }).start();
-
-            handler.postDelayed(this::openLocalApp, 1800);
-
-        } catch (Exception e) {
-            Toast.makeText(this,
-                "Python startup error: " + e.getMessage(),
-                Toast.LENGTH_LONG).show();
-        }
+        handler.postDelayed(this::openLocalApp, 500);
     }
 
     private void showSplash() {
@@ -910,7 +877,7 @@ public class MainActivity extends Activity {
         webView.postDelayed(() -> {
             if (pageLoaded) return;
 
-            webView.loadUrl("http://127.0.0.1:5000");
+            webView.loadUrl(REMOTE_APP_URL);
             if (!pageLoaded) retryLoading();
 
         }, 1000);

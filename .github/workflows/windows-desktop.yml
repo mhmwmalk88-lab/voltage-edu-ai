@@ -60,32 +60,14 @@ jobs:
           path: dist/VOLTAGE_EDU_AI.exe
           if-no-files-found: error
 
-      - name: Wait for Android Release and upload Windows EXE
+      - name: Publish Windows EXE to GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $version = (Select-String -Path "app.py" -Pattern '^APP_VERSION = "([^"]+)"').Matches.Groups[1].Value
-          if (!$version) { throw "APP_VERSION not found" }
           $tag = "v$version"
-
-          $ready = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            gh release view $tag 2>$null
-            if ($LASTEXITCODE -eq 0) {
-              $ready = $true
-              break
-            }
-            Write-Host "Waiting for Android release: $tag"
-            Start-Sleep -Seconds 30
-          }
-
-          if (!$ready) {
-            throw "Android release was not published within 30 minutes."
-          }
-
-          gh release upload $tag "dist/VOLTAGE_EDU_AI.exe" --clobber
+          gh release upload $tag "dist/VOLTAGE_EDU_AI.exe" --clobber 2>$null
           if ($LASTEXITCODE -ne 0) {
-            throw "Windows EXE upload failed."
+            gh release create $tag "dist/VOLTAGE_EDU_AI.exe" --title "VOLTAGE EDU AI $tag" --notes "Standalone Windows EXE (includes full edge-tts audio & Online Center) — separate from Android APK."
           }
-          Write-Host "Windows EXE successfully uploaded to $tag"

@@ -31,10 +31,3 @@ voltage-keystore/
 
 # Cached neural TTS audio
 tts_cache/
-
-# Additional generated and sensitive files
-.gradle/
-**/.gradle/
-**/local.properties
-.env.*
-!.env.example
