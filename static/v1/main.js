@@ -114,7 +114,7 @@ async function dataForm(first) {
       <label class="lb">${L("المحافظة / المدينة (اختياري)", "City / governorate (optional)")}</label><input id="dGov" maxlength="60" list="govs" value="${esc(p.governorate || "")}"><datalist id="govs">${GOVS.map(x => `<option value="${x}">`).join("")}</datalist>
       <label class="lb">${L("هدفك", "Your goal")}</label><input id="dTarget" maxlength="80" value="${esc(p.target || "")}" placeholder="${L("مثال: مجموع كبير", "e.g. top grades")}">
       <label class="lb">⚡ ${L("مفتاح Groq (سريع جداً ومجاني — الأفضل)", "Groq API key (Fastest & Free — Recommended)")}</label><input id="dGroqKey" type="password" autocomplete="off" placeholder="gsk_..."><div class="small mut" style="margin:2px 0 8px">${L("جيبه مجاناً من: console.groq.com/keys", "Get it free at: console.groq.com/keys")}</div>
-      <label class="lb">${L("مفتاح Gemini (عشان المستر يشتغل)", "Gemini API key (powers the teacher)")} ${p.ai_ready ? "— " + L("متسجل", "saved") : ""}</label><input id="dKey" type="password" autocomplete="off" placeholder="${p.ai_ready ? L("سيبه فاضي لو مش عايز تغيّره", "leave empty to keep") : "AIza..."}"><div class="small" style="margin:3px 0 8px;color:#fbbf24;font-weight:700">⚠️ ${L("معلومة: لازم مفتاح جديد لكل درس (كوتا صوت Gemini المجانية محدودة).", "Note: A new key is required for each lesson (free Gemini TTS quota is limited).")}</div>
+      <label class="lb">${L("مفتاح Gemini (عشان المستر يشتغل)", "Gemini API key (powers the teacher)")} ${p.ai_ready ? "— " + L("متسجل", "saved") : ""}</label><input id="dKey" type="password" autocomplete="off" placeholder="${p.ai_ready ? L("سيبه فاضي لو مش عايز تغيّره", "leave empty to keep") : "AIza..."}"><div class="small" style="margin:3px 0 8px;color:#fbbf24;font-weight:700">⚠️ ${L("معلومة: الصوت المصري شغال مجانًا وبدون حدود (edge-tts) — مفتاح Gemini احتياطي فقط.", "Note: A new key is required for each lesson (free Gemini TTS quota is limited).")}</div>
       <div class="row" style="margin:10px 0"><button class="btn line sm" id="dHowGroq">⚡ ${L("إزاي أجيب مفتاح Groq؟", "How to get Groq key?")}</button><button class="btn line sm" id="dHow">${L("مفتاح Gemini؟", "Gemini key?")}</button><button class="btn line sm" id="dTest">${L("اختبر المفتاح", "Test key")}</button></div><div id="dMsg" class="note" style="display:none"></div>
       <div class="row" style="margin-top:12px"><button class="btn" id="dSave">${L("حفظ", "Save")}</button>${first ? "" : `<button class="btn line" id="dClose">${L("إغلاق", "Close")}</button>`}</div>`, {close: false});
     const msg = (t, ok) => { const e = $("#dMsg", m.box); e.style.display = "block"; e.textContent = t; };
@@ -217,6 +217,11 @@ V.hub = page => {
     {id: "culture", span: "wide", ico: "🗽", col: "#ff6b35", t: L("التعليم الثقافي (سياحة 3D)", "Cultural Tourism 3D"), d: L("اختار دولة واتمشى في معالمها بمنظور اللاعب مع مستر!", "Walk through world landmarks in 3D POV with a guide"), fn: () => V.openGlobe ? V.openGlobe({mode: "culture"}) : V.mods.culture?.open()},
     {id: "code", span: "", ico: "💻", col: "#22f5a0", t: L("التعليم البرمجي", "Programming"), d: L("مسارات ولغات · ملعب كود · سبورة", "Paths, languages & playground"), fn: () => V.mods.coding.open()},
     {id: "exams", span: "", ico: "📄", col: "#0ea5e9", t: L("النماذج الاسترشادية", "Model Exams"), d: L("امتحانات مجمّعة وجاهزة للطباعة بعلامة مائية", "Compact printable exams with watermark"), fn: () => V.mods.exams && V.mods.exams.open()},
+    {id: "online", span: "b-wide", ico: "🏫", col: "#00f0ff", t: L("سنتر VOLTAGE (أونلاين)", "VOLTAGE Center Online"), d: L("ادخل من الباب، اتحرك، اقعد ع الديسك، ونافس صحابك!", "Walk in, sit at desks, talk & compete live!"), fn: () => V.openOnline && V.openOnline("servers")},
+    {id: "globe_big", span: "", ico: "🌍", col: "#22c55e", t: L("كوكب الأرض 3D", "Planet Earth 3D"), d: L("استكشف الدول والأعلام والمناهج العالمية", "Explore countries, flags & world schools"), fn: () => V.openGlobe && V.openGlobe({mode: "school"})},
+    {id: "arena", span: "", ico: "🏆", col: "#f59e0b", t: L("المسابقات والمتصدرين", "Quiz Arena"), d: L("تحديات أونلاين وسكور بورد مباشر", "Live competitions & leaderboard"), fn: () => V.openOnline && V.openOnline("quiz")},
+    {id: "teach_apply", span: "", ico: "👨‍🏫", col: "#10b981", t: L("قدّم كمدرس", "Apply as Teacher"), d: L("سجّل صوتك وابعت تقديمك للأدمن", "Record voice demo & apply"), fn: () => V.openOnline && V.openOnline("teacher")},
+    {id: "friends_chat", span: "", ico: "💬", col: "#8b5cf6", t: L("الأصدقاء والشات", "Friends & Chat"), d: L("ضيف صحابك وابعت رسائل وروحوا حصص سوا", "Add friends, DM & join classes"), fn: () => V.openOnline && V.openOnline("friends")},
     {id: "games", span: "", ico: "🎮", col: "#ff2e97", t: L("صالة الألعاب 3D", "3D Games Arcade"), d: L("3 ألعاب 3D POV + 6 ألعاب ذكية!", "3 POV Science Games + 6 smart games"), fn: () => V.mods.games && V.mods.games.open()},
     {id: "lab", span: "", ico: "🧠", col: "#a855f7", t: L("مختبر المذاكرة", "Study Lab"), d: L("خرائط ذهنية · فلاش كاردز · بومودورو", "Mind Maps · Cards · Focus"), fn: () => V.mods.lab && V.mods.lab.open()},
     {id: "calc", span: "", ico: "🧮", col: "#38bdf8", t: L("الآلة الحاسبة", "Calculator"), d: L("VOLTAGE HYBRID العلمية", "VOLTAGE HYBRID V3"), fn: () => V.mods.calc && V.mods.calc.open()},
@@ -228,7 +233,7 @@ V.hub = page => {
   ];
 
   page.innerHTML = `
-    <div class="bento-hero" id="bhRank" style="--rk:${rk.cur.color}">
+    <div class="bento-hero" id="bhRank" style="--rk:${rk.cur.color};background-image:linear-gradient(135deg,rgba(10,16,38,.86),rgba(14,116,144,.62)),url(/static/art/voltage_home_banner.jpg);background-size:cover;background-position:center">
       <div class="bh-top">
         <div>
           <div class="kicker">VOLTAGE EDU AI · v2</div>
@@ -256,6 +261,7 @@ V.hub = page => {
     </div>
 
     <div class="quick-strip">
+      <button class="qs-pill" data-q="online" style="background:linear-gradient(135deg,#0284c7,#10b981);color:#fff;font-weight:800">🏫 ${L("السنتر أونلاين", "Online Center")}</button>
       <button class="qs-pill" data-q="globe">🌍 ${L("الكوكب", "Earth")}</button>
       <button class="qs-pill" data-q="culture">✈️ ${L("سياحة 3D", "Tour 3D")}</button>
       <button class="qs-pill" data-q="exams">📄 ${L("النماذج", "Exams")}</button>
@@ -284,6 +290,7 @@ V.hub = page => {
   $("#bhOpenProg", page).onclick = () => V.xp && V.xp.openProfile();
   $$("[data-q]", page).forEach(b => b.onclick = () => {
     const q = b.dataset.q;
+    if (q === "online") V.openOnline && V.openOnline("servers");
     if (q === "globe") V.openGlobe && V.openGlobe({mode: "school"});
     else if (q === "culture") V.openGlobe && V.openGlobe({mode: "culture"});
     else if (q === "exams") V.mods.exams && V.mods.exams.open();

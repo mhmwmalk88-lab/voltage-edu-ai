@@ -25,8 +25,8 @@ API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 MODEL_FAST = os.getenv("GEMINI_MODEL_FAST", os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")).strip()
 MODEL_PRO = os.getenv("GEMINI_MODEL_PRO", "gemini-2.5-flash").strip()
 MODEL = MODEL_FAST
-APP_VERSION = "1.0.0"
-APP_VERSION_CODE = 11
+APP_VERSION = "2.0.0"
+APP_VERSION_CODE = 12
 # Default OTA channel: the update.json published with every GitHub Release (see .github/workflows/android.yml).
 DEFAULT_UPDATE_MANIFEST_URL = "https://github.com/mhmwmalk88-lab/voltage-edu-ai/releases/latest/download/update.json"
 UPDATE_MANIFEST_URL = os.getenv("VOLTAGE_UPDATE_MANIFEST_URL", DEFAULT_UPDATE_MANIFEST_URL).strip()
@@ -2111,7 +2111,60 @@ def tts_api():
     if voice not in TTS_VOICES:
         voice = "Kore"
     style = str(d.get("style", "Say in a clear, friendly Egyptian Arabic accent like an excellent school teacher"))[:160]
-    lang_code = "en-US" if g.ui_lang == "en" and d.get("lang") == "en" else "ar-EG"
+    lang_code = "en-US" if (d.get("lang") == "en" or g.ui_lang == "en") and d.get("lang") != "ar" else "ar-EG"
+    is_fem = voice in ("Kore", "Leda", "Aoede", "Callirrhoe", "Autonoe", "Despina", "Erinome", "Laomedeia", "Achernar", "Vindemiatrix", "Sulafat", "Zephyr", "Pulcherrima") or str(d.get("gender") or "").lower().startswith("f")
+    # 1) PRIMARY: Ultra-fast Egyptian Arabic / English neural TTS (edge-tts) with RAM LRU + disk cache!
+    try:
+        import asyncio, edge_tts
+        global _EDGE_RAM_CACHE
+        if "_EDGE_RAM_CACHE" not in globals():
+            _EDGE_RAM_CACHE = {}
+        ALLOWED_EDGE = {
+            "ar-EG-ShakirNeural", "ar-EG-SalmaNeural",
+            "ar-SA-HamedNeural", "ar-SA-ZariyahNeural",
+            "ar-JO-TaimNeural", "ar-JO-SanaNeural",
+            "ar-AE-HamdanNeural", "ar-AE-FatimaNeural",
+            "ar-LB-RamiNeural", "ar-LB-LaylaNeural",
+            "en-US-AndrewNeural", "en-US-JennyNeural", "en-US-GuyNeural", "en-US-AriaNeural",
+        }
+        req_ev = str(d.get("edge_voice") or "").strip()
+        edge_voice = req_ev if req_ev in ALLOWED_EDGE else (("en-US-JennyNeural" if is_fem else "en-US-AndrewNeural") if lang_code == "en-US" else ("ar-EG-SalmaNeural" if is_fem else "ar-EG-ShakirNeural"))
+        req_rate = str(d.get("rate") or "+10%").strip()
+        edge_rate = req_rate if re.fullmatch(r"[+-]\d{1,2}%", req_rate) else "+10%"
+        req_pitch = str(d.get("pitch") or "+0Hz").strip()
+        edge_pitch = req_pitch if re.fullmatch(r"[+-]\d{1,2}Hz", req_pitch) else "+0Hz"
+        ekey = hashlib.sha1(f"v4edge|{edge_voice}|{edge_rate}|{edge_pitch}|{text}".encode("utf-8")).hexdigest()
+        mem_hit = _EDGE_RAM_CACHE.get(ekey)
+        if mem_hit:
+            return Response(mem_hit, mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=604800"})
+        epath = TTS_DIR / f"{ekey}.mp3"
+        if epath.exists() and epath.stat().st_size > 128:
+            blob = epath.read_bytes()
+            if len(_EDGE_RAM_CACHE) > 200:
+                _EDGE_RAM_CACHE.pop(next(iter(_EDGE_RAM_CACHE)), None)
+            _EDGE_RAM_CACHE[ekey] = blob
+            return Response(blob, mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=604800"})
+        async def _gen_ram():
+            buf = bytearray()
+            comm = edge_tts.Communicate(text, edge_voice, rate=edge_rate, pitch=edge_pitch)
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    buf.extend(chunk["data"])
+            return bytes(buf)
+        blob = asyncio.run(_gen_ram())
+        if len(blob) > 128:
+            if len(_EDGE_RAM_CACHE) > 160:
+                _EDGE_RAM_CACHE.pop(next(iter(_EDGE_RAM_CACHE)), None)
+            _EDGE_RAM_CACHE[ekey] = blob
+            try:
+                TTS_DIR.mkdir(parents=True, exist_ok=True)
+                epath.write_bytes(blob)
+            except Exception:
+                pass
+            return Response(blob, mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=604800"})
+    except Exception as _ee:
+        print(f"[TTS EDGE FALLBACK] {_ee}", flush=True)
+    # 2) Fallback: Gemini TTS if edge-tts isn't available
     key = hashlib.sha1(f"{voice}|{style}|{lang_code}|{text}".encode("utf-8")).hexdigest()
     path = TTS_DIR / f"{key}.wav"
     try:
@@ -4603,9 +4656,9 @@ window.addEventListener('load',()=>{vfInstallVideoControls();vfAddSettingsTour()
 </script></body></html>"""
 
 def start_server():
-    port = int(os.getenv("PORT", "5000"))
+    port = int(os.getenv("PORT") or os.getenv("SERVER_PORT") or "13395")
     app.run(
-        host="127.0.0.1",
+        host=os.getenv("HOST", "0.0.0.0"),
         port=port,
         debug=False,
         use_reloader=False,
@@ -4635,6 +4688,22 @@ def _auto_setup_terminal():
         except Exception as e:
             print(f"  [WARN] Auto-install skipped: {e}")
     print("=" * 54 + "\n")
+
+
+# ── Register Online Multiplayer, Social, Competitions, Teacher Apps & Moderation API ──
+def _voltage_admin_check():
+    pw = request.headers.get("X-Admin-Password") or request.args.get("pw") or ""
+    if not pw:
+        d = request.get_json(silent=True) or {}
+        pw = str(d.get("password") or "")
+    return pw == ADMIN_PASSWORD
+
+try:
+    import online_api
+    online_api.init_online(app, DATA_DIR, _voltage_admin_check)
+    print("[ONLINE] Multiplayer & Moderation API mounted OK", flush=True)
+except Exception as _oe:
+    print(f"[ONLINE] Could not mount online_api: {_oe}", flush=True)
 
 if __name__ == "__main__":
     _auto_setup_terminal()

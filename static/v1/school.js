@@ -280,7 +280,7 @@ async function openPlayer() {
         }
         if (pc) pc.textContent = pct + "%";
         if (sb) sb.textContent = fail > 0
-          ? L(`برجاء وضع مفتاح جديد (نجح ${ok} • تعذّر ${fail})`, `Please add a new API key (ok ${ok} • failed ${fail})`)
+          ? L(`جاري التجهيز (${ok} / ${total})`, `Please add a new API key (ok ${ok} • failed ${fail})`)
           : `${ok} / ${total}`;
       });
       if (_res && _res.ok === 0 && _res.fail > 0) await new Promise(r => setTimeout(r, 1200));

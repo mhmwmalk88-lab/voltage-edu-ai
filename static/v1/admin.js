@@ -86,6 +86,10 @@ V.mods.admin = {
               <button class="chip" data-t="users">${L("المسجلين", "Registered Users")}</button>
               <button class="chip" data-t="feedback">${L("رأيك والتقييمات", "Feedback")}</button>
               <button class="chip" data-t="exams">📄 ${L("النماذج الاسترشادية", "Model Exams")}</button>
+              <button class="chip" data-t="on_users">🌐 ${L("الأونلاين (حظر/تحذير)", "Online Users")}</button>
+              <button class="chip" data-t="on_dms">💬 ${L("مراقبة الشاتات", "All Chats")}</button>
+              <button class="chip" data-t="on_logs">🎙️ ${L("تسجيلات الحصص", "Class Logs")}</button>
+              <button class="chip" data-t="on_tapps">👨‍🏫 ${L("طلبات المدرسين", "Teacher Apps")}</button>
             </div>
             <button class="btn line sm" id="admLockBtn">🔒 ${L("قفل اللوحة", "Lock")}</button>
           </div>
@@ -247,7 +251,7 @@ V.mods.admin = {
                 await fetch("/api/admin/exams/" + b.dataset.delEx, { method: "DELETE", headers: { "X-Admin-Password": adminPw } });
                 load();
               });
-            } else {
+            } else if (tab === "feedback") {
               const d = await admFetch("/api/admin/feedback?kind=" + encodeURIComponent(fbKind), adminPw);
               const list = d.items || [];
               body.innerHTML = `
@@ -278,6 +282,77 @@ V.mods.admin = {
                 </div>
               `;
               $$("#fbKinds .chip", body).forEach(b => b.onclick = () => { fbKind = b.dataset.k; load(); });
+            } else if (tab === "on_users") {
+              const r = await admFetch("/api/admin/online/users", adminPw);
+              const list = r.users || [];
+              body.innerHTML = list.length ? `<div style="display:grid;gap:8px">${list.map(u => `
+                <div class="card" style="padding:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                  <div>
+                    <strong>${u.device === "pc" ? "💻" : "📱"} ${esc(u.username)} ${u.role === "admin" ? "🔨" : (u.role === "teacher" ? "👨‍🏫" : "")}</strong>
+                    <div class="small mut">${esc(u.email)} • ${esc(u.provider)} • ${L("حصص", "Classes")}: ${u.classes_joined || 0} • XP: ${u.xp || 0} ${u.banned ? "• <b style='color:#ef4444'>BANNED</b>" : ""}</div>
+                  </div>
+                  <div style="display:flex;gap:6px">
+                    <button class="btn line sm" data-warn="${u.id}">⚠️ WARN</button>
+                    <button class="btn sm" style="background:${u.banned ? "#10b981" : "#ef4444"}" data-ban="${u.id}" data-bv="${u.banned ? 0 : 1}">${u.banned ? "UNBAN" : "BAN"}</button>
+                  </div>
+                </div>`).join("")}</div>` : `<div class="card mut" style="padding:16px;text-align:center">${L("لا يوجد مستخدمون مسجّلون أونلاين بعد.", "No online users yet.")}</div>`;
+              $$("[data-warn]", body).forEach(b => b.onclick = async () => {
+                const msg = prompt(L("اكتب رسالة التحذير (هتظهرله أول ما يفتح البرنامج):", "Warning message:"));
+                if (!msg) return;
+                await fetch(`/api/admin/online/users/${b.dataset.warn}/warn`, { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Password": adminPw }, body: JSON.stringify({ message: msg }) });
+                alert(L("تم إرسال التحذير!", "Warning sent!"));
+              });
+              $$("[data-ban]", body).forEach(b => b.onclick = async () => {
+                const ban = Number(b.dataset.bv) === 1;
+                const reason = ban ? (prompt(L("سبب الحظر:", "Ban reason:")) || "مخالفة القواعد") : "";
+                await fetch(`/api/admin/online/users/${b.dataset.ban}/ban`, { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Password": adminPw }, body: JSON.stringify({ ban, reason }) });
+                load();
+              });
+            } else if (tab === "on_dms") {
+              const r = await admFetch("/api/admin/online/dms", adminPw);
+              const list = r.messages || [];
+              body.innerHTML = list.length ? `<div style="display:grid;gap:6px">${list.map(m => `
+                <div class="card" style="padding:10px">
+                  <b>${esc(m.sender)} → ${esc(m.receiver)}</b> <small class="mut">(${esc(m.created_at)})</small>
+                  <div style="margin-top:4px">${esc(m.body)}</div>
+                </div>`).join("")}</div>` : `<div class="card mut" style="padding:16px;text-align:center">${L("لا توجد رسائل شات بعد.", "No DMs yet.")}</div>`;
+            } else if (tab === "on_logs") {
+              const r = await admFetch("/api/admin/online/class-logs", adminPw);
+              const list = r.logs || [];
+              body.innerHTML = list.length ? `<div style="display:grid;gap:6px">${list.map(l => `
+                <div class="card" style="padding:10px">
+                  <b>#${l.server_id} • ${esc(l.username)}</b> <small class="mut">[${esc(l.kind)}] ${esc(l.created_at)}</small>
+                  <div style="margin-top:4px">${esc(l.body)}</div>
+                  ${l.audio_file ? `<audio controls src="/api/online/audio/${encodeURIComponent(l.audio_file)}" style="width:100%;margin-top:6px"></audio>` : ""}
+                </div>`).join("")}</div>` : `<div class="card mut" style="padding:16px;text-align:center">${L("لا توجد تسجيلات حصص بعد.", "No class logs yet.")}</div>`;
+            } else if (tab === "on_tapps") {
+              const r = await admFetch("/api/admin/online/teacher-apps", adminPw);
+              const list = r.apps || [];
+              body.innerHTML = list.length ? `<div style="display:grid;gap:10px">${list.map(a => `
+                <div class="card" style="padding:12px;display:grid;gap:6px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <strong>👨‍🏫 ${esc(a.display_name)} (${esc(a.subject)})</strong>
+                    <span style="color:#fbbf24;font-weight:800">${esc(a.status)}</span>
+                  </div>
+                  <div class="small mut">${esc(a.email)} • ${esc(a.created_at)}</div>
+                  <div>${esc(a.bio)}</div>
+                  ${a.audio_file ? `<audio controls src="/api/online/audio/${encodeURIComponent(a.audio_file)}" style="width:100%"></audio>` : ""}
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn sm" style="background:#10b981" data-tdec="${a.id}" data-st="accepted">✅ ${L("قبول كمدرس", "Accept")}</button>
+                    <button class="btn sm" style="background:#ef4444" data-tdec="${a.id}" data-st="rejected">❌ ${L("رفض", "Reject")}</button>
+                    <button class="btn line sm" data-tmsg="${a.id}">💬 ${L("مراسلة المتقدم", "Chat")}</button>
+                  </div>
+                </div>`).join("")}</div>` : `<div class="card mut" style="padding:16px;text-align:center">${L("لا توجد طلبات مدرسين بعد.", "No teacher applications yet.")}</div>`;
+              $$("[data-tdec]", body).forEach(b => b.onclick = async () => {
+                await fetch(`/api/admin/online/teacher-apps/${b.dataset.tdec}/decide`, { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Password": adminPw }, body: JSON.stringify({ status: b.dataset.st }) });
+                load();
+              });
+              $$("[data-tmsg]", body).forEach(b => b.onclick = async () => {
+                const msg = prompt(L("اكتب رسالة للمتقدم:", "Message to applicant:"));
+                if (!msg) return;
+                await fetch(`/api/online/teacher-apps/${b.dataset.tmsg}/chat`, { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Password": adminPw }, body: JSON.stringify({ body: msg }) });
+                alert(L("تم الإرسال!", "Sent!"));
+              });
             }
           } catch (e) {
             body.innerHTML = `<div class="note">${esc(e.message || "Error loading database")}</div>`;

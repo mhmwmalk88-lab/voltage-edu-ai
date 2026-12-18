@@ -337,7 +337,7 @@ V.openBlackboard = (opts = {}) => {
       await V.voice.prepareAll(allScripts, teacher, (done, total, ok = 0, fail = 0) => {
         const pc = $("#bbPreCnt", root);
         const pct = Math.round((ok / Math.max(1, total)) * 100);
-        if (pc) pc.textContent = fail > 0 ? `${L("برجاء وضع مفتاح جديد", "Please add a new API key")} (${ok}/${total})` : `${pct}% (${ok}/${total})`;
+        if (pc) pc.textContent = fail > 0 ? `${ok}/${total}` : `${pct}% (${ok}/${total})`;
         const br = $("#bbPreBar", root);
         if (br) { br.style.width = Math.max(4, pct) + "%"; if (fail > 0) br.style.background = "linear-gradient(90deg,#f59e0b,#ef4444)"; }
       });

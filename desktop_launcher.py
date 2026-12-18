@@ -18,6 +18,7 @@ with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
 
+os.environ["HOST"] = "127.0.0.1"
 os.environ["PORT"] = str(port)
 
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
@@ -75,7 +76,9 @@ def main():
     if logo.exists():
         window.setWindowIcon(QIcon(str(logo)))
 
+    from PySide6.QtWebEngineCore import QWebEngineSettings
     browser = QWebEngineView()
+    browser.settings().setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
     browser.setUrl(QUrl(url))
     window.setCentralWidget(browser)
 
