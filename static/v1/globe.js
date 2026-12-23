@@ -256,6 +256,7 @@ V.openGlobe = (opts = {}) => {
     let autoSpin = true;
 
     const resize = () => {
+<<<<<<< HEAD
       const r = cv.getBoundingClientRect();
       const pr = cv.parentElement ? cv.parentElement.getBoundingClientRect() : r;
       const w = Math.max(300, Math.round(r.width || pr.width || window.innerWidth));
@@ -264,6 +265,12 @@ V.openGlobe = (opts = {}) => {
         cv.width = w;
         cv.height = h;
       }
+=======
+      const r = cv.parentElement.getBoundingClientRect();
+      const d = 1;
+      cv.width = Math.max(300, Math.round(r.width * d));
+      cv.height = Math.max(300, Math.round(r.height * d));
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     };
     resize();
     const onResize = () => resize();
@@ -276,7 +283,11 @@ V.openGlobe = (opts = {}) => {
       autoSpin = false;
       V.store.set("v_country", w.id);
       if (V.ctx) {
+<<<<<<< HEAD
         V.ctx = V.ctx || {}; V.ctx.countryId = w.id;
+=======
+        V.ctx.countryId = w.id;
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
         V.ctx.speechLang = w.lang;
       }
       $$("[data-fid]", page).forEach(b => b.classList.toggle("on", b.dataset.fid === w.id));
@@ -285,7 +296,11 @@ V.openGlobe = (opts = {}) => {
 
     const renderCard = () => {
       const w = selected;
+<<<<<<< HEAD
       const _cl = (V.COUNTRY_LANG && V.COUNTRY_LANG[w.id]); const langInfo = _cl || {name: w.lang, code: w.lang};
+=======
+      const langInfo = V.COUNTRY_LANG[w.id] || {name: w.lang, code: w.lang};
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       card.innerHTML = `
         <div class="gc-head">
           <span class="gc-flag">${w.flag}</span>
@@ -302,7 +317,11 @@ V.openGlobe = (opts = {}) => {
       $("#glGoSchool", card).onclick = () => {
         const c = ensureCountry(w);
         V.store.set("v_country", w.id);
+<<<<<<< HEAD
         V.ctx = V.ctx || {}; V.ctx.countryId = w.id;
+=======
+        V.ctx.countryId = w.id;
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
         V.ctx.speechLang = w.lang;
         V.voice.unlock();
         if (opts.onPickSchool) opts.onPickSchool(c, w);
@@ -310,7 +329,11 @@ V.openGlobe = (opts = {}) => {
       };
       $("#glGoTour", card).onclick = () => {
         V.store.set("v_country", w.id);
+<<<<<<< HEAD
         V.ctx = V.ctx || {}; V.ctx.countryId = w.id;
+=======
+        V.ctx.countryId = w.id;
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
         V.ctx.speechLang = w.lang;
         V.voice.unlock();
         if (V.mods.culture && V.mods.culture.open) V.mods.culture.open(w);
@@ -399,8 +422,13 @@ V.openGlobe = (opts = {}) => {
           focusCountry(best);
           showWavingFlag(
             best,
+<<<<<<< HEAD
             () => { const c = ensureCountry(best); V.store.set("v_country", best.id); V.ctx = V.ctx || {}; V.ctx.countryId = best.id; V.ctx.speechLang = best.lang; V.voice.unlock(); if (opts.onPickSchool) opts.onPickSchool(c, best); else if (V.mods.school && V.mods.school.openCountry) V.mods.school.openCountry(c); },
             () => { V.store.set("v_country", best.id); V.ctx = V.ctx || {}; V.ctx.countryId = best.id; V.ctx.speechLang = best.lang; V.voice.unlock(); if (V.mods.culture && V.mods.culture.open) V.mods.culture.open(best); }
+=======
+            () => { const c = ensureCountry(best); V.store.set("v_country", best.id); V.ctx.countryId = best.id; V.ctx.speechLang = best.lang; V.voice.unlock(); if (opts.onPickSchool) opts.onPickSchool(c, best); else if (V.mods.school && V.mods.school.openCountry) V.mods.school.openCountry(c); },
+            () => { V.store.set("v_country", best.id); V.ctx.countryId = best.id; V.ctx.speechLang = best.lang; V.voice.unlock(); if (V.mods.culture && V.mods.culture.open) V.mods.culture.open(best); }
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
           );
         }
       }
@@ -411,9 +439,14 @@ V.openGlobe = (opts = {}) => {
 
     const frame = t => {
       if (!alive || !document.body.contains(cv)) { alive = false; window.removeEventListener("resize", onResize); return; }
+<<<<<<< HEAD
       resize();
       const W = cv.width, H = cv.height;
       const cx = W / 2, cy = H / 2;
+=======
+      const W = cv.width, H = cv.height;
+      const cx = W / 2, cy = H / 2 - 22;
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       const R = Math.min(W, H) * 0.44 * zoom;
 
       if (targetLng !== null) {

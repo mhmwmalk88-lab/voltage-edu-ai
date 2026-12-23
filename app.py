@@ -255,6 +255,7 @@ def set_groq_key(k):
     global GROQ_API_KEY
     GROQ_API_KEY = str(k or "").strip()
 
+<<<<<<< HEAD
 # ── ElevenLabs Ultra-Fast TTS Configuration (PRIMARY; Gemini TTS is fallback) ──
 ELEVEN_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5").strip() or "eleven_flash_v2_5"
 ELEVEN_OUTPUT_FORMAT = os.getenv("ELEVENLABS_OUTPUT_FORMAT", "mp3_22050_32").strip() or "mp3_22050_32"
@@ -429,6 +430,8 @@ def eleven_tts_stream_iter(text, voice_id, lang_code="ar", speed=1.08):
         raise RuntimeError(f"ElevenLabs HTTP {r.status_code}: {msg}")
     return r
 
+=======
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 def groq_call(prompt, json_mode=False, system=None, history=None, temperature=0.35, max_tokens=8000):
     if not GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY not set")
@@ -723,6 +726,7 @@ def groq_key_save():
             pass
     return jsonify(ok=True, configured=bool(GROQ_API_KEY), model=GROQ_MODEL_FAST)
 
+<<<<<<< HEAD
 @app.post("/api/settings/eleven-key")
 def eleven_key_save():
     d = request.get_json(silent=True) or {}
@@ -739,6 +743,8 @@ def eleven_key_save():
             pass
     return jsonify(ok=True, configured=bool(ELEVEN_API_KEY), model=ELEVEN_MODEL, output_format=ELEVEN_OUTPUT_FORMAT)
 
+=======
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 @app.post("/api/settings/api-key")
 def api_key_status():
     d = request.get_json(silent=True) or {}
@@ -1077,7 +1083,11 @@ def legacy_home():
 def status():
     with db() as c:
         count = c.execute("SELECT COUNT(*) n FROM attempts").fetchone()["n"]
+<<<<<<< HEAD
     return jsonify(ok=True, ai_ready=bool(GROQ_API_KEY or API_KEY), groq_ready=bool(GROQ_API_KEY), eleven_ready=bool(ELEVEN_API_KEY), eleven_model=ELEVEN_MODEL, tts_primary='elevenlabs', tts_fallback='gemini', model=(GROQ_MODEL_FAST if GROQ_API_KEY else MODEL_FAST), model_fast=MODEL_FAST, model_pro=MODEL_PRO, attempts=count, version=APP_VERSION, version_code=APP_VERSION_CODE)
+=======
+    return jsonify(ok=True, ai_ready=bool(GROQ_API_KEY or API_KEY), groq_ready=bool(GROQ_API_KEY), model=(GROQ_MODEL_FAST if GROQ_API_KEY else MODEL_FAST), model_fast=MODEL_FAST, model_pro=MODEL_PRO, attempts=count, version=APP_VERSION, version_code=APP_VERSION_CODE)
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 
 @app.get("/api/dashboard")
 def dashboard():
@@ -2177,8 +2187,124 @@ def tts_synthesize(text, voice, style, lang_code="ar-EG"):
     raise RuntimeError(f"خطأ من خدمة الصوت: {last}")
 
 
+<<<<<<< HEAD
 # ── Ultra-Fast ElevenLabs TTS (PRIMARY) + Gemini TTS (FALLBACK) ──
 # Edge TTS and device/browser speech synthesis have been completely removed.
+=======
+# ── Neural Egyptian Arabic TTS (edge-tts: smooth, natural, zero API key) ──
+EDGE_VOICE_MAP = {
+    "ar-EG": ("ar-EG-ShakirNeural", "ar-EG-SalmaNeural"),
+    "ar-SA": ("ar-SA-HamedNeural", "ar-SA-ZariyahNeural"),
+    "ar-AE": ("ar-AE-HamdanNeural", "ar-AE-FatimaNeural"),
+    "ar-KW": ("ar-KW-FahedNeural", "ar-KW-NouraNeural"),
+    "ar-QA": ("ar-QA-MoazNeural", "ar-QA-AmalNeural"),
+    "ar-JO": ("ar-JO-TaimNeural", "ar-JO-SanaNeural"),
+    "ar-MA": ("ar-MA-JamalNeural", "ar-MA-MounaNeural"),
+    "ar-DZ": ("ar-DZ-IsmaelNeural", "ar-DZ-AminaNeural"),
+    "ar-TN": ("ar-TN-HediNeural", "ar-TN-ReemNeural"),
+    "ar-IQ": ("ar-IQ-BasselNeural", "ar-IQ-RanaNeural"),
+    "ar-LB": ("ar-LB-RamiNeural", "ar-LB-LaylaNeural"),
+    "ar-SY": ("ar-SY-LaithNeural", "ar-SY-AmanyNeural"),
+    "ar-LY": ("ar-LY-OmarNeural", "ar-LY-ImanNeural"),
+    "ar-OM": ("ar-OM-AbdullahNeural", "ar-OM-AyshaNeural"),
+    "ar-BH": ("ar-BH-AliNeural", "ar-BH-LailaNeural"),
+    "ar-PS": ("ar-EG-ShakirNeural", "ar-EG-SalmaNeural"),
+    "ar-SD": ("ar-EG-ShakirNeural", "ar-EG-SalmaNeural"),
+    "ar-YE": ("ar-SA-HamedNeural", "ar-SA-ZariyahNeural"),
+    "en-US": ("en-US-AndrewMultilingualNeural", "en-US-AvaMultilingualNeural"),
+    "en-GB": ("en-GB-RyanNeural", "en-GB-SoniaNeural"),
+    "fr-FR": ("fr-FR-HenriNeural", "fr-FR-DeniseNeural"),
+    "de-DE": ("de-DE-ConradNeural", "de-DE-KatjaNeural"),
+    "es-ES": ("es-ES-AlvaroNeural", "es-ES-ElviraNeural"),
+    "it-IT": ("it-IT-DiegoNeural", "it-IT-ElsaNeural"),
+    "tr-TR": ("tr-TR-AhmetNeural", "tr-TR-EmelNeural"),
+    "ja-JP": ("ja-JP-KeitaNeural", "ja-JP-NanamiNeural"),
+    "ko-KR": ("ko-KR-InJoonNeural", "ko-KR-SunHiNeural"),
+    "zh-CN": ("zh-CN-YunxiNeural", "zh-CN-XiaoxiaoNeural"),
+    "ru-RU": ("ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"),
+}
+
+
+# ── Free Egyptian Colloquial TTS via Hugging Face Spaces (gradio_client) ──
+_hf_clients = {}
+def _get_hf_client(space_id):
+    if space_id not in _hf_clients:
+        from gradio_client import Client
+        _hf_clients[space_id] = Client(space_id)
+    return _hf_clients[space_id]
+
+def _call_hf_egyptian_tts(text):
+    import shutil as _sh
+    last_err = None
+    for space_id in ("omarelshehy/NAMAA-Egyptian-Voice", "MohamedRashad/Egyptian-Arabic-TTS"):
+        try:
+            cl = _get_hf_client(space_id)
+            res = cl.predict(text, api_name="/predict")
+            fpath = res[0] if isinstance(res, (list, tuple)) else res
+            if isinstance(fpath, dict):
+                fpath = fpath.get("path") or fpath.get("url")
+            if fpath and Path(str(fpath)).exists():
+                return Path(str(fpath)).read_bytes(), space_id
+            last_err = f"Unexpected output from {space_id}: {str(res)[:120]}"
+        except Exception as e:
+            last_err = f"{space_id}: {e}"
+            _hf_clients.pop(space_id, None)
+            continue
+    raise RuntimeError(last_err or "Egyptian TTS Spaces unavailable")
+
+@app.post("/api/tts/egyptian")
+def tts_egyptian_api():
+    d = request.get_json(silent=True) or {}
+    text = tts_clean(d.get("text"))[:240]
+    if not text:
+        return jsonify(error="Empty text"), 400
+    key = hashlib.sha1(f"namaa_eg|{text}".encode("utf-8")).hexdigest()
+    path = TTS_DIR / f"{key}.wav"
+    if path.exists() and path.stat().st_size > 256:
+        return Response(path.read_bytes(), mimetype="audio/wav", headers={"Cache-Control": "public, max-age=604800", "X-TTS-Source": "cache"})
+    try:
+        audio_bytes, used = _call_hf_egyptian_tts(text)
+        try:
+            path.write_bytes(audio_bytes)
+        except Exception:
+            pass
+        return Response(audio_bytes, mimetype="audio/wav", headers={"Cache-Control": "public, max-age=604800", "X-TTS-Source": used})
+    except ImportError:
+        return jsonify(ok=False, error="gradio_client not installed"), 503
+    except Exception as e:
+        print(f"[TTS EGYPTIAN ERROR] {e}")
+        return jsonify(ok=False, error=str(e)[:220]), 502
+
+@app.post("/api/tts/neural")
+def tts_neural_api():
+    d = request.get_json(silent=True) or {}
+    text = tts_clean(d.get("text"))
+    if not text:
+        return jsonify(error="Empty text"), 400
+    lang = str(d.get("lang") or "ar-EG").strip()
+    gender = "f" if str(d.get("gender") or "m").lower().startswith("f") else "m"
+    pair = EDGE_VOICE_MAP.get(lang) or EDGE_VOICE_MAP.get(lang.split("-")[0] + "-" + lang.split("-")[-1]) or EDGE_VOICE_MAP["ar-EG"]
+    edge_voice = pair[1] if gender == "f" else pair[0]
+    rate = str(d.get("rate") or "+0%")
+    key = hashlib.sha1(f"edge|{edge_voice}|{rate}|{text}".encode("utf-8")).hexdigest()
+    path = TTS_DIR / f"{key}.mp3"
+    if path.exists():
+        return Response(path.read_bytes(), mimetype="audio/mpeg", headers={"Cache-Control": "private, max-age=604800"})
+    try:
+        import asyncio, edge_tts
+        async def _gen():
+            comm = edge_tts.Communicate(text, edge_voice, rate=rate)
+            await comm.save(str(path))
+        asyncio.run(_gen())
+        if path.exists() and path.stat().st_size > 128:
+            return Response(path.read_bytes(), mimetype="audio/mpeg", headers={"Cache-Control": "private, max-age=604800"})
+        raise RuntimeError("Empty neural audio")
+    except ImportError:
+        return jsonify(ok=False, error="edge-tts not installed. Run: pip install edge-tts"), 503
+    except Exception as e:
+        print(f"[TTS NEURAL ERROR] {e}"); return jsonify(ok=False, error=str(e)[:200]), 502
+
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 
 @app.get("/api/adhan/audio")
 def adhan_audio():
@@ -2186,6 +2312,18 @@ def adhan_audio():
     adhan_path = TTS_DIR / "adhan_sheikh_v2.mp3"
     if adhan_path.exists() and adhan_path.stat().st_size > 25000:
         return Response(adhan_path.read_bytes(), mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=2592000"})
+<<<<<<< HEAD
+=======
+    sheikh_urls = [
+        # Mishary Rashid Al-Afasy & classic famous Adhan recordings
+        "https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3",
+        "https://www.islamcan.com/audio/adhan/azan1.mp3",
+        "https://www.islamcan.com/audio/adhan/azan2.mp3",
+        "https://www.islamcan.com/audio/adhan/azan3.mp3",
+        "https://www.islamcan.com/audio/adhan/azan12.mp3",
+    ]
+    # Prefer true full Adhan recordings first
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     real_adhan_urls = [
         "https://www.islamcan.com/audio/adhan/azan1.mp3",
         "https://www.islamcan.com/audio/adhan/azan2.mp3",
@@ -2198,7 +2336,10 @@ def adhan_audio():
             r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
             ct = (r.headers.get("Content-Type") or "").lower()
             if r.status_code == 200 and len(r.content) > 40000 and ("audio" in ct or r.content[:3] == b"ID3" or r.content[:2] == b"\xff\xfb"):
+<<<<<<< HEAD
                 TTS_DIR.mkdir(parents=True, exist_ok=True)
+=======
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
                 adhan_path.write_bytes(r.content)
                 return Response(r.content, mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=2592000"})
         except Exception as e:
@@ -2206,6 +2347,7 @@ def adhan_audio():
             continue
     return jsonify(ok=False, error="Could not download Sheikh Adhan MP3"), 502
 
+<<<<<<< HEAD
 @app.get("/api/tts/status")
 def tts_status():
     return jsonify(
@@ -2225,6 +2367,19 @@ def tts_status():
 @app.get("/api/tts/voices")
 def tts_voices():
     return jsonify(ok=True, teachers=ELEVEN_VOICE_MAP, students=ELEVEN_STUDENT_POOL, default_male=ELEVEN_DEFAULT_MALE, default_female=ELEVEN_DEFAULT_FEMALE)
+=======
+@app.get("/api/tts/neural/status")
+def tts_neural_status():
+    try:
+        import edge_tts  # noqa
+        return jsonify(ok=True, installed=True)
+    except ImportError:
+        return jsonify(ok=True, installed=False)
+
+@app.get("/api/tts/status")
+def tts_status():
+    return jsonify(ok=True, available=bool(API_KEY), models=TTS_MODELS[:2])
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 
 @app.post("/api/tts")
 def tts_api():
@@ -2238,6 +2393,7 @@ def tts_api():
     style = str(d.get("style", "Say in a clear, friendly Egyptian Arabic accent like an excellent school teacher"))[:160]
     lang_code = "en-US" if (d.get("lang") == "en" or g.ui_lang == "en") and d.get("lang") != "ar" else "ar-EG"
     is_fem = voice in ("Kore", "Leda", "Aoede", "Callirrhoe", "Autonoe", "Despina", "Erinome", "Laomedeia", "Achernar", "Vindemiatrix", "Sulafat", "Zephyr", "Pulcherrima") or str(d.get("gender") or "").lower().startswith("f")
+<<<<<<< HEAD
 
     # 1) PRIMARY: Ultra-fast ElevenLabs (eleven_flash_v2_5 + keep-alive + RAM LRU + disk cache)
     if ELEVEN_API_KEY:
@@ -2266,6 +2422,65 @@ def tts_api():
     try:
         if path.exists() and path.stat().st_size > 256:
             return Response(path.read_bytes(), mimetype="audio/wav", headers={"Cache-Control": "private, max-age=86400", "X-TTS-Engine": "gemini", "X-Cache": "DISK"})
+=======
+    # 1) PRIMARY: Ultra-fast Egyptian Arabic / English neural TTS (edge-tts) with RAM LRU + disk cache!
+    try:
+        import asyncio, edge_tts
+        global _EDGE_RAM_CACHE
+        if "_EDGE_RAM_CACHE" not in globals():
+            _EDGE_RAM_CACHE = {}
+        ALLOWED_EDGE = {
+            "ar-EG-ShakirNeural", "ar-EG-SalmaNeural",
+            "ar-SA-HamedNeural", "ar-SA-ZariyahNeural",
+            "ar-JO-TaimNeural", "ar-JO-SanaNeural",
+            "ar-AE-HamdanNeural", "ar-AE-FatimaNeural",
+            "ar-LB-RamiNeural", "ar-LB-LaylaNeural",
+            "en-US-AndrewNeural", "en-US-JennyNeural", "en-US-GuyNeural", "en-US-AriaNeural",
+        }
+        req_ev = str(d.get("edge_voice") or "").strip()
+        edge_voice = req_ev if req_ev in ALLOWED_EDGE else (("en-US-JennyNeural" if is_fem else "en-US-AndrewNeural") if lang_code == "en-US" else ("ar-EG-SalmaNeural" if is_fem else "ar-EG-ShakirNeural"))
+        req_rate = str(d.get("rate") or "+10%").strip()
+        edge_rate = req_rate if re.fullmatch(r"[+-]\d{1,2}%", req_rate) else "+10%"
+        req_pitch = str(d.get("pitch") or "+0Hz").strip()
+        edge_pitch = req_pitch if re.fullmatch(r"[+-]\d{1,2}Hz", req_pitch) else "+0Hz"
+        ekey = hashlib.sha1(f"v4edge|{edge_voice}|{edge_rate}|{edge_pitch}|{text}".encode("utf-8")).hexdigest()
+        mem_hit = _EDGE_RAM_CACHE.get(ekey)
+        if mem_hit:
+            return Response(mem_hit, mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=604800"})
+        epath = TTS_DIR / f"{ekey}.mp3"
+        if epath.exists() and epath.stat().st_size > 128:
+            blob = epath.read_bytes()
+            if len(_EDGE_RAM_CACHE) > 200:
+                _EDGE_RAM_CACHE.pop(next(iter(_EDGE_RAM_CACHE)), None)
+            _EDGE_RAM_CACHE[ekey] = blob
+            return Response(blob, mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=604800"})
+        async def _gen_ram():
+            buf = bytearray()
+            comm = edge_tts.Communicate(text, edge_voice, rate=edge_rate, pitch=edge_pitch)
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    buf.extend(chunk["data"])
+            return bytes(buf)
+        blob = asyncio.run(_gen_ram())
+        if len(blob) > 128:
+            if len(_EDGE_RAM_CACHE) > 160:
+                _EDGE_RAM_CACHE.pop(next(iter(_EDGE_RAM_CACHE)), None)
+            _EDGE_RAM_CACHE[ekey] = blob
+            try:
+                TTS_DIR.mkdir(parents=True, exist_ok=True)
+                epath.write_bytes(blob)
+            except Exception:
+                pass
+            return Response(blob, mimetype="audio/mpeg", headers={"Cache-Control": "public, max-age=604800"})
+    except Exception as _ee:
+        print(f"[TTS EDGE FALLBACK] {_ee}", flush=True)
+    # 2) Fallback: Gemini TTS if edge-tts isn't available
+    key = hashlib.sha1(f"{voice}|{style}|{lang_code}|{text}".encode("utf-8")).hexdigest()
+    path = TTS_DIR / f"{key}.wav"
+    try:
+        if path.exists():
+            return Response(path.read_bytes(), mimetype="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
         wav = tts_synthesize(text, voice, style, lang_code)
     except Exception as e:
         return ai_fail(e)
@@ -2278,12 +2493,20 @@ def tts_api():
                 old.unlink(missing_ok=True)
     except Exception:
         pass
+<<<<<<< HEAD
     return Response(wav, mimetype="audio/wav", headers={"Cache-Control": "private, max-age=86400", "X-TTS-Engine": "gemini", "X-Cache": "MISS"})
+=======
+    return Response(wav, mimetype="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 
 
 @app.post("/api/tts/stream")
 def tts_stream_api():
+<<<<<<< HEAD
     """Ultra-low-latency streaming audio: ElevenLabs Flash v2.5 MP3 stream first, Gemini TTS fallback."""
+=======
+    """Stream raw 24kHz 16-bit mono PCM chunks directly from Gemini TTS for ultra-low latency."""
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     d = request.get_json(silent=True) or {}
     text = tts_clean(d.get("text"))
     if not text:
@@ -2291,6 +2514,7 @@ def tts_stream_api():
     voice = str(d.get("voice", "Kore"))
     if voice not in TTS_VOICES:
         voice = "Kore"
+<<<<<<< HEAD
     style = str(d.get("style") or "Speak warmly, naturally and fluently in authentic Egyptian Arabic like a friendly, brilliant school teacher.")[:200]
     lang_code = "en-US" if (d.get("lang") == "en" or g.ui_lang == "en") and d.get("lang") != "ar" else "ar-EG"
     is_fem = voice in ("Kore", "Leda", "Aoede", "Callirrhoe", "Autonoe", "Despina", "Erinome", "Laomedeia", "Achernar", "Vindemiatrix", "Sulafat", "Zephyr", "Pulcherrima") or str(d.get("gender") or "").lower().startswith("f")
@@ -2346,6 +2570,102 @@ def tts_stream_api():
     except Exception:
         pass
     return Response(wav, mimetype="audio/wav", headers={"X-TTS-Engine": "gemini", "X-Cache": "MISS"})
+=======
+    default_style = "Speak warmly, naturally and fluently in authentic Egyptian Arabic (اللهجة المصرية) like a friendly, brilliant school teacher. No awkward pauses, natural rhythm"
+    style = str(d.get("style") or default_style)[:200]
+    lang_code = "en-US" if g.ui_lang == "en" and d.get("lang") == "en" else "ar-EG"
+    key = hashlib.sha1(f"{voice}|{style}|{lang_code}|{text}".encode("utf-8")).hexdigest()
+    path = TTS_DIR / f"{key}.wav"
+
+    # Instant cache hit: strip 44-byte WAV header and send raw PCM
+    if path.exists():
+        try:
+            raw_wav = path.read_bytes()
+            pcm = raw_wav[44:] if len(raw_wav) > 44 else raw_wav
+            return Response(pcm, mimetype="application/octet-stream",
+                            headers={"X-Sample-Rate": "24000", "X-Cache": "HIT", "Cache-Control": "no-store"})
+        except Exception:
+            pass
+
+    if not API_KEY:
+        return jsonify(error="مفتاح Gemini غير مضاف بعد.", error_code="AI_SETUP"), 401
+
+    models = [remote_cfg("tts_model")] + TTS_MODELS if remote_cfg("tts_model") else TTS_MODELS
+    def generate():
+        pcm_all = bytearray()
+        streamed = False
+        for model in models:
+            payload = {
+                "contents": [{"parts": [{"text": f"{style}: {text}" if style else text}]}],
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {
+                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}},
+                        "languageCode": lang_code
+                    }
+                }
+            }
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent"
+            try:
+                with requests.post(url, params={"key": API_KEY, "alt": "sse"}, json=payload, stream=True, timeout=(10, 45)) as r:
+                    if r.status_code != 200:
+                        continue
+                    for raw_line in r.iter_lines(decode_unicode=True):
+                        if not raw_line or not raw_line.startswith("data:"):
+                            continue
+                        chunk_str = raw_line[5:].strip()
+                        if not chunk_str or chunk_str == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(chunk_str)
+                            cands = obj.get("candidates") or []
+                            for cand in cands:
+                                parts = (cand.get("content") or {}).get("parts") or []
+                                for part in parts:
+                                    inline = part.get("inlineData") or {}
+                                    b64 = inline.get("data")
+                                    if b64:
+                                        pcm_bytes = base64.b64decode(b64)
+                                        if pcm_bytes:
+                                            streamed = True
+                                            pcm_all.extend(pcm_bytes)
+                                            yield pcm_bytes
+                        except Exception:
+                            continue
+                if streamed:
+                    break
+            except Exception:
+                continue
+
+        # Fallback to non-streaming synth if SSE returned nothing
+        if not streamed:
+            try:
+                wav = tts_synthesize(text, voice, style, lang_code)
+                pcm = wav[44:] if len(wav) > 44 else wav
+                pcm_all.extend(pcm)
+                yield pcm
+            except Exception:
+                return
+
+        # Save to WAV cache for instant replay next time
+        if pcm_all:
+            try:
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as w:
+                    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(bytes(pcm_all))
+                wav_bytes = buf.getvalue()
+                with _tts_lock:
+                    TTS_DIR.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(wav_bytes)
+                    files = sorted(TTS_DIR.glob("*.wav"), key=lambda f: f.stat().st_mtime)
+                    for old in files[:-300]:
+                        old.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    return Response(generate(), mimetype="application/octet-stream",
+                    headers={"X-Sample-Rate": "24000", "X-Cache": "MISS", "X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 
 
 # ======================= Admin / Database Viewer API =======================
@@ -3287,7 +3607,11 @@ if (window.VoltageAndroid) {
                 this.speaking = true;
                 this.paused = false;
                 this.pending = false;
+<<<<<<< HEAD
                 if (u && typeof u.onerror === "function") u.onerror();
+=======
+                window.VoltageAndroid.speak(utterance.text, id);
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
             },
 
             cancel() {
@@ -3375,6 +3699,7 @@ if (window.VoltageAndroid) {
     })();
 }
 
+<<<<<<< HEAD
 let __legacyAudio=null;
 function __playServerTts(txt,onStart,onEnd){
  return new Promise(async resolve=>{
@@ -3393,6 +3718,10 @@ function __playServerTts(txt,onStart,onEnd){
 }
 function say(text){if(!voiceEnabled||!text)return;stopSpeech();lastSpeech=text;const chunks=(String(text).match(/[^.!؟\n]+[.!؟]?/g)||[text]).filter(Boolean);let i=0;const next=()=>{if(i>=chunks.length||!voiceEnabled){$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking');return}__playServerTts(chunks[i++],()=>{$('teacher')?.classList.add('talking');$('ideaTeacher')?.classList.add('talking');setTeacherMode('explaining')},next)};next()}
 function stopSpeech(){if(__legacyAudio){try{__legacyAudio.pause();__legacyAudio=null}catch(e){}}if(typeof boardRunToken!=='undefined')boardRunToken++;clearTimeout(boardTimer);window.__voltageWriting=false;window.__voltageTeacherMode='idle';$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking')}
+=======
+function say(text){if(!voiceEnabled||!('speechSynthesis'in window)||!text)return;stopSpeech();lastSpeech=text;const sentences=text.match(/[^.!؟\n]+[.!؟]?/g)||[text];let chunks=[],buf='';for(const s of sentences){if((buf+s).length>650&&buf){chunks.push(buf);buf=''}buf+=s+' ';}if(buf)chunks.push(buf);let i=0;const next=()=>{if(i>=chunks.length){$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking');return}const u=new SpeechSynthesisUtterance(chunks[i++]);u.lang='ar-EG';u.rate=.9;u.pitch=1.02;const vs=speechSynthesis.getVoices();const v=vs.find(x=>x.lang&&x.lang.toLowerCase()==='ar-eg')||vs.find(x=>x.lang&&x.lang.toLowerCase().startsWith('ar'));if(v)u.voice=v;u.onstart=()=>{$('teacher')?.classList.add('talking');$('ideaTeacher')?.classList.add('talking');setTeacherMode('explaining')};u.onend=next;u.onerror=next;speechSynthesis.speak(u)};next()}
+function stopSpeech(){if('speechSynthesis'in window)speechSynthesis.cancel();if(typeof boardRunToken!=='undefined')boardRunToken++;clearTimeout(boardTimer);window.__voltageWriting=false;window.__voltageTeacherMode='idle';$('teacher')?.classList.remove('talking');$('ideaTeacher')?.classList.remove('talking')}
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 function toggleSpeech(){voiceEnabled=!voiceEnabled;trackClientEvent('SPEECH_TOGGLED',segmentIndex);$('speechToggle').textContent=voiceEnabled?'🔊 الصوت يعمل':'🔇 الصوت متوقف';if(!voiceEnabled)stopSpeech()}
 function paintBoard(lines,title,host='boardLines'){clearTimeout(boardTimer);boardQueue=[title||'',...(lines||[])].filter(Boolean);boardPaused=false;$(host).textContent='';if(host==='boardLines')$('boardTitle').textContent=title||'شرح الدرس';writeBoard(host)}
 function writeBoard(host='boardLines'){if(boardPaused||!boardQueue.length){window.__voltageWriting=false;return}const line=String(boardQueue.shift()||'');const el=$(host);const div=document.createElement('div');div.className='chalk-line';el.appendChild(div);if(host==='boardLines'&&$('teacher'))$('teacher').classList.add('talking');let i=0;window.__voltageWriting=true;const type=()=>{if(boardPaused){boardTimer=setTimeout(type,100);return}div.textContent=line.slice(0,++i);if(i<line.length){boardTimer=setTimeout(type,Math.max(24,Math.min(65,950/Math.max(12,line.length))))}else{window.__voltageWriting=false;boardTimer=setTimeout(()=>writeBoard(host),550)}};type()}
@@ -3446,12 +3775,29 @@ function chooseArabicVoice(utter){
 
 // Speak a sentence while the teacher faces the student and gestures; the board stays still.
 function speakPlain(text,runId){
+<<<<<<< HEAD
  return new Promise(async resolve=>{
   if(!text||runId!==boardRunToken){resolve();return}
   setTeacherMode('explaining');
   if(!voiceEnabled){const delay=Math.min(4200,Math.max(500,text.length*42));waitMs(delay).then(resolve);return}
   await __playServerTts(text,()=>setTeacherMode('explaining'),()=>{if(runId===boardRunToken)setTeacherMode('explaining')});
   resolve();
+=======
+ return new Promise(resolve=>{
+  if(!text||runId!==boardRunToken){resolve();return}
+  setTeacherMode('explaining');
+  if(!voiceEnabled||!('speechSynthesis'in window)||typeof SpeechSynthesisUtterance==='undefined'){
+   const delay=Math.min(4200,Math.max(500,text.length*42));
+   waitMs(delay).then(resolve);return;
+  }
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang='ar-EG';u.rate=.91;u.pitch=1.0;chooseArabicVoice(u);
+  let settled=false;
+  const finish=()=>{if(settled)return;settled=true;if(runId===boardRunToken)setTeacherMode('explaining');resolve()};
+  u.onstart=()=>setTeacherMode('explaining');
+  u.onend=finish;u.onerror=finish;
+  speechSynthesis.speak(u);
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
  });
 }
 
@@ -3514,6 +3860,7 @@ function typeBoardTextWithSpeech(text,target,runId){
    finishIfReady();
   };
 
+<<<<<<< HEAD
   if(!voiceEnabled){
    speechDone=true;queueThrough(tokens.length-1);return;
   }
@@ -3525,6 +3872,31 @@ function typeBoardTextWithSpeech(text,target,runId){
     if(fallbackIndex<tokens.length)queueThrough(fallbackIndex++);
    },step);
   },finishSpeech);
+=======
+  if(!voiceEnabled||!('speechSynthesis'in window)||typeof SpeechSynthesisUtterance==='undefined'){
+   speechDone=true;queueThrough(tokens.length-1);return;
+  }
+  const u=new SpeechSynthesisUtterance(String(text));
+  u.lang='ar-EG';u.rate=.91;u.pitch=1.0;chooseArabicVoice(u);
+  u.onstart=()=>{
+   setTeacherMode('writing');
+   let fallbackIndex=0;
+   const step=Math.max(230,Math.min(460,Math.round(60000/(Math.max(1,tokens.length)*2.15))));
+   fallbackTimer=setInterval(()=>{
+    if(!boundarySeen&&fallbackIndex<tokens.length)queueThrough(fallbackIndex++);
+   },step);
+  };
+  u.onboundary=ev=>{
+   if(ev.name&&ev.name!=='word')return;
+   boundarySeen=true;clearInterval(fallbackTimer);
+   const pos=Math.max(0,ev.charIndex||0);
+   let idx=0;for(let i=0;i<pos&&i<text.length;i++)if(/\s/.test(text[i]))idx++;
+   queueThrough(idx);
+  };
+  u.onend=finishSpeech;
+  u.onerror=finishSpeech;
+  speechSynthesis.speak(u);
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
  });
 }
 
@@ -4723,10 +5095,30 @@ init_feedback_table()
 threading.Thread(target=flush_feedback, daemon=True).start()
 
 def _auto_setup_terminal():
+<<<<<<< HEAD
     print("\n" + "=" * 54)
     print("  [TTS] Primary: ElevenLabs (" + ELEVEN_MODEL + ") — " + ("READY" if ELEVEN_API_KEY else "KEY NOT SET"))
     print("  [TTS] Fallback: Gemini TTS — " + ("READY" if API_KEY else "KEY NOT SET"))
     print("  [TTS] Edge TTS & Device Voice: REMOVED")
+=======
+    import subprocess, sys
+    print("\n" + "=" * 54)
+    print("  [TERMINAL AUTO-SETUP] Checking Neural TTS (edge-tts)")
+    print("=" * 54)
+    try:
+        import edge_tts  # noqa
+        print("  [OK] edge-tts is already installed! Egyptian TTS READY.")
+    except ImportError:
+        print("  [RUN] pip install edge-tts ...")
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts", "gradio_client"], timeout=180)
+            if r.returncode == 0:
+                print("  [OK] edge-tts installed successfully! Egyptian TTS READY.")
+            else:
+                print("  [WARN] Could not auto-install edge-tts (offline?). Falling back safely.")
+        except Exception as e:
+            print(f"  [WARN] Auto-install skipped: {e}")
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     print("=" * 54 + "\n")
 
 
@@ -4749,7 +5141,11 @@ if __name__ == "__main__":
     _auto_setup_terminal()
     print("="*54)
     print("VOLTAGE EDU AI is starting...")
+<<<<<<< HEAD
     print(f"Open http://127.0.0.1:{os.getenv('PORT', '5000')} — VOLTAGE EDU AI (ELEVENLABS FLASH v2.5 + GEMINI TTS FALLBACK)")
+=======
+    print(f"Open http://127.0.0.1:{os.getenv('PORT', '5000')} — VOLTAGE EDU AI 5.0 REALISM (FLASH-LITE + NEURAL TTS)")
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     print("AI configured:", bool(API_KEY))
     print("="*54)
     start_server()

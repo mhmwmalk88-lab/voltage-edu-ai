@@ -26,7 +26,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+<<<<<<< HEAD
           python -m pip install PySide6 PyInstaller aiohttp certifi
+=======
+          python -m pip install PySide6 PyInstaller edge-tts aiohttp certifi
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 
       - name: Build standalone Windows EXE (with full voice & online mode)
         shell: pwsh
@@ -44,6 +48,10 @@ jobs:
             --collect-all requests `
             --collect-all dotenv `
             --collect-all pypdf `
+<<<<<<< HEAD
+=======
+            --collect-all edge_tts `
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
             --collect-all aiohttp `
             --collect-all certifi `
             desktop_launcher.py
@@ -68,5 +76,9 @@ jobs:
           $tag = "v$version"
           gh release upload $tag "dist/VOLTAGE_EDU_AI.exe" --clobber 2>$null
           if ($LASTEXITCODE -ne 0) {
+<<<<<<< HEAD
             gh release create $tag "dist/VOLTAGE_EDU_AI.exe" --title "VOLTAGE EDU AI $tag" --notes "Standalone Windows EXE (includes full audio & Online Center) — separate from Android APK."
+=======
+            gh release create $tag "dist/VOLTAGE_EDU_AI.exe" --title "VOLTAGE EDU AI $tag" --notes "Standalone Windows EXE (includes full edge-tts audio & Online Center) — separate from Android APK."
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
           }

@@ -53,6 +53,10 @@ chaquopy {
             install("requests>=2.31")
             install("python-dotenv>=1.0")
             install("pypdf>=4.0")
+<<<<<<< HEAD
+=======
+            install("edge-tts>=6.1")
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
             install("gradio_client>=1.0")
         }
     }

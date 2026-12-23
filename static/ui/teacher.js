@@ -66,7 +66,11 @@ class Classroom {
   }
   resize() { const r = this.cv.getBoundingClientRect(), d = Math.min(2, window.devicePixelRatio || 1); this.cv.width = Math.max(320, r.width * d); this.cv.height = Math.max(180, r.height * d); }
   start() { if (this.running) return; this.running = true; this.last = performance.now(); const loop = n => { if (!this.running) return; const dt = Math.min(.05, (n - this.last) / 1000); this.last = n; if (!this.paused) this.update(dt, n / 1000); this.draw(n / 1000); requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
+<<<<<<< HEAD
   stop() { this.running = false; if (this._curAudio) { try { this._curAudio.pause(); this._curAudio = null; } catch (e) {} } }
+=======
+  stop() { this.running = false; try { speechSynthesis.cancel(); } catch (e) {} }
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
   setPersona(p) { this.persona = p; }
 
   /* ---- update ---- */
@@ -153,6 +157,7 @@ class Classroom {
   }
   _speakOne(text) {
     const T = this.T, p = this.persona || {pitch: 1, rate: 1};
+<<<<<<< HEAD
     return new Promise(async resolve => {
       let done = false; const fin = () => { if (!done) { done = true; clearTimeout(guard); resolve(); } };
       const est = Math.max(900, text.length * 78); const guard = setTimeout(fin, est + 8000);
@@ -179,12 +184,30 @@ class Classroom {
         const cleanFin = () => { clearInterval(timer); try { URL.revokeObjectURL(url); } catch (e) {} if (this._curAudio === a) this._curAudio = null; fin(); };
         a.onended = cleanFin; a.onerror = cleanFin;
         a.play().catch(cleanFin);
+=======
+    return new Promise(resolve => {
+      let done = false; const fin = () => { if (!done) { done = true; clearTimeout(guard); resolve(); } };
+      const est = Math.max(900, text.length * 78); const guard = setTimeout(fin, est + 6000);
+      try {
+        if (!window.speechSynthesis) throw 0;
+        const u = new SpeechSynthesisUtterance(text); u.lang = "ar-EG"; u.pitch = p.pitch; u.rate = p.rate;
+        const v = pickVoice(p); if (v) u.voice = v;
+        u.onboundary = e => { T.pulse = 1; const ch = text[(e.charIndex || 0) + 1] || text[e.charIndex || 0] || "ا"; T.shape = MOUTH[ch] !== undefined ? clamp(MOUTH[ch] + .25, .25, 1) : .6; };
+        u.onend = fin; u.onerror = () => { this._fakeTalk(text).then(fin); };
+        speechSynthesis.cancel(); speechSynthesis.speak(u);
+        setTimeout(() => { if (!done && !speechSynthesis.speaking && !window.__voltageNativeSpeaking && !this.paused) { this._fakeTalk(text).then(fin); } }, 1800);
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       } catch (e) { this._fakeTalk(text).then(fin); }
     });
   }
   async _fakeTalk(text) { const T = this.T, words = text.split(/\s+/); for (const w of words) { T.pulse = 1; T.shape = MOUTH[w[0]] !== undefined ? clamp(MOUTH[w[0]] + .25, .25, 1) : .6; await sleep(260 + w.length * 22); } }
+<<<<<<< HEAD
   stopSpeech() { this.cancelled = true; if (this._curAudio) { try { this._curAudio.pause(); this._curAudio = null; } catch (e) {} } }
   pause(on) { this.paused = on; if (this._curAudio) { try { on ? this._curAudio.pause() : this._curAudio.play().catch(() => {}); } catch (e) {} } }
+=======
+  stopSpeech() { this.cancelled = true; try { speechSynthesis.cancel(); } catch (e) {} }
+  pause(on) { this.paused = on; try { on ? speechSynthesis.pause() : speechSynthesis.resume(); } catch (e) {} }
+>>>>>>> de4399b2652a8d532479df46749acaacb0d61191
   resetCancel() { this.cancelled = false; }
 
   /* ---- drawing ---- */
