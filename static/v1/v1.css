@@ -1956,7 +1956,6 @@ body.v4-living::after {
 .von input,.von select,.von textarea{border-radius:16px;min-height:44px}
 .von input[type=checkbox]{min-height:0}
 .von input[type=color]{min-height:36px;border-radius:10px}
-<<<<<<< HEAD
 
 #glCv, .globe-wrap canvas {
   width: 100%;
@@ -1970,5 +1969,3 @@ body.v4-living::after {
   cursor: grab;
 }
 #glCv:active { cursor: grabbing; }
-=======
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191

@@ -33,11 +33,7 @@
 
   function speakShort(txt){
     try {
-<<<<<<< HEAD
       if (V.voice && V.voice.speak) V.voice.speak(txt, { rate: 1.08 });
-=======
-      if (V.voice && V.voice.say) V.voice.say(txt, { rate: 1.02 });
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     } catch(_){}
   }
 
@@ -253,18 +249,12 @@
       raf = requestAnimationFrame(loop);
     }
 
-<<<<<<< HEAD
     V.render(page => {
       page.appendChild(wrap);
       V.onBack = () => { cleanupBack(); return true; };
       requestAnimationFrame(() => { if (running) raf = requestAnimationFrame(loop); });
       speakShort("مرحباً كابتن! استخدم الأزرار للعبور من بوابة الإجابة الصحيحة.");
     });
-=======
-    V.render(wrap);
-    speakShort("مرحباً كابتن! استخدم الأزرار للعبور من بوابة الإجابة الصحيحة.");
-    raf = requestAnimationFrame(loop);
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
   }
 
   /* ═══════════════════════════════════════════════════
@@ -415,18 +405,12 @@
     }
 
     updateHud();
-<<<<<<< HEAD
     V.render(page => {
       page.appendChild(wrap);
       V.onBack = () => { running = false; cancelAnimationFrame(raf); V.onBack = null; V.mods?.games?.open ? V.mods.games.open() : V.home?.(); return true; };
       requestAnimationFrame(() => { if (running) raf = requestAnimationFrame(loop); });
       speakShort("أهلاً في معمل الكيمياء! اختر العنصرين المناسبين لتكوين المركب.");
     });
-=======
-    V.render(wrap);
-    speakShort("أهلاً في معمل الكيمياء! اختر العنصرين المناسبين لتكوين المركب.");
-    raf = requestAnimationFrame(loop);
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
   }
 
   /* ═══════════════════════════════════════════════════
@@ -549,16 +533,11 @@
       raf = requestAnimationFrame(loop);
     }
 
-<<<<<<< HEAD
     V.render(page => {
       page.appendChild(wrap);
       V.onBack = () => { running = false; cancelAnimationFrame(raf); window.removeEventListener("keydown", onKey); V.onBack = null; V.mods?.games?.open ? V.mods.games.open() : V.home?.(); return true; };
       requestAnimationFrame(() => { if (running) raf = requestAnimationFrame(loop); });
     });
-=======
-    V.render(wrap);
-    raf = requestAnimationFrame(loop);
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
   }
 
   V.fpGames = [

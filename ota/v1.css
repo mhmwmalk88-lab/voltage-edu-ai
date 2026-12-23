@@ -1947,7 +1947,6 @@ body.v4-living::after {
 .b-card:hover, .list .tile:hover {
   border-color: rgba(0, 240, 255, 0.6) !important;
 }
-<<<<<<< HEAD
 
 #glCv, .globe-wrap canvas {
   width: 100%;
@@ -1961,5 +1960,3 @@ body.v4-living::after {
   cursor: grab;
 }
 #glCv:active { cursor: grabbing; }
-=======
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191

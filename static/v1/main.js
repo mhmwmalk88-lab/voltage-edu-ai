@@ -119,14 +119,9 @@ async function dataForm(first) {
       <label class="lb">${L("المحافظة / المدينة (اختياري)", "City / governorate (optional)")}</label><input id="dGov" maxlength="60" list="govs" value="${esc(p.governorate || "")}"><datalist id="govs">${GOVS.map(x => `<option value="${x}">`).join("")}</datalist>
       <label class="lb">${L("هدفك", "Your goal")}</label><input id="dTarget" maxlength="80" value="${esc(p.target || "")}" placeholder="${L("مثال: مجموع كبير", "e.g. top grades")}">
       <label class="lb">⚡ ${L("مفتاح Groq (سريع جداً ومجاني — الأفضل)", "Groq API key (Fastest & Free — Recommended)")}</label><input id="dGroqKey" type="password" autocomplete="off" placeholder="gsk_..."><div class="small mut" style="margin:2px 0 8px">${L("جيبه مجاناً من: console.groq.com/keys", "Get it free at: console.groq.com/keys")}</div>
-<<<<<<< HEAD
       <label class="lb">🎙️ ${L("مفتاح ElevenLabs (الصوت الأساسي فائق السرعة)", "ElevenLabs API key (Ultra-Fast Primary Voice)")}</label><input id="dElevenKey" type="password" autocomplete="off" placeholder="sk_..."><div class="small" style="margin:2px 0 8px;color:#38f3ff;font-weight:700">⚡ ${L("يعمل بموديل Flash v2.5 الأسرع (~75ms) — تم إلغاء Edge وصوت الجهاز نهائياً.", "Powered by ultra-fast Flash v2.5 (~75ms) — Edge & device voice removed.")}</div>
       <label class="lb">${L("مفتاح Gemini (احتياطي للصوت + الشرح)", "Gemini API key (Voice fallback + AI)")} ${p.ai_ready ? "— " + L("متسجل", "saved") : ""}</label><input id="dKey" type="password" autocomplete="off" placeholder="${p.ai_ready ? L("سيبه فاضي لو مش عايز تغيّره", "leave empty to keep") : "AIza..."}">
       <div class="row" style="margin:10px 0"><button class="btn line sm" id="dHowEleven">🎙️ ${L("إزاي أجيب مفتاح ElevenLabs؟", "ElevenLabs key?")}</button><button class="btn line sm" id="dHowGroq">⚡ ${L("إزاي أجيب مفتاح Groq؟", "How to get Groq key?")}</button><button class="btn line sm" id="dHow">${L("مفتاح Gemini؟", "Gemini key?")}</button><button class="btn line sm" id="dTest">${L("اختبر المفتاح", "Test key")}</button></div><div id="dMsg" class="note" style="display:none"></div>
-=======
-      <label class="lb">${L("مفتاح Gemini (عشان المستر يشتغل)", "Gemini API key (powers the teacher)")} ${p.ai_ready ? "— " + L("متسجل", "saved") : ""}</label><input id="dKey" type="password" autocomplete="off" placeholder="${p.ai_ready ? L("سيبه فاضي لو مش عايز تغيّره", "leave empty to keep") : "AIza..."}"><div class="small" style="margin:3px 0 8px;color:#fbbf24;font-weight:700">⚠️ ${L("معلومة: الصوت المصري شغال مجانًا وبدون حدود (edge-tts) — مفتاح Gemini احتياطي فقط.", "Note: A new key is required for each lesson (free Gemini TTS quota is limited).")}</div>
-      <div class="row" style="margin:10px 0"><button class="btn line sm" id="dHowGroq">⚡ ${L("إزاي أجيب مفتاح Groq؟", "How to get Groq key?")}</button><button class="btn line sm" id="dHow">${L("مفتاح Gemini؟", "Gemini key?")}</button><button class="btn line sm" id="dTest">${L("اختبر المفتاح", "Test key")}</button></div><div id="dMsg" class="note" style="display:none"></div>
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       <div class="row" style="margin-top:12px"><button class="btn" id="dSave">${L("حفظ", "Save")}</button>${first ? "" : `<button class="btn line" id="dClose">${L("إغلاق", "Close")}</button>`}</div>`, {close: false});
     const msg = (t, ok) => { const e = $("#dMsg", m.box); e.style.display = "block"; e.textContent = t; };
     const saveKey = async () => {
@@ -135,7 +130,6 @@ async function dataForm(first) {
         try { await V.api("/api/settings/groq-key", {api_key: gk}); }
         catch (e) { msg(L("مفتاح Groq شكله مش صحيح (لازم يبدأ بـ gsk_).", "Invalid Groq API key (must start with gsk_)."), false); return false; }
       }
-<<<<<<< HEAD
       const ek = $("#dElevenKey", m.box) ? $("#dElevenKey", m.box).value.trim() : "";
       if (ek) {
         try { await V.api("/api/settings/eleven-key", {api_key: ek}); }
@@ -143,9 +137,6 @@ async function dataForm(first) {
       }
       const k = $("#dKey", m.box).value.trim(); if (!k) return true; try { if (V.A && V.A.saveGeminiApiKey) { V.A.saveGeminiApiKey(k); await sleep(400); } await V.api("/api/settings/api-key", {api_key: k}); return true; } catch (e) { msg(L("المفتاح شكله مش صحيح. اضغط «إزاي أجيب المفتاح؟»", "The key looks invalid. Tap \"How do I get a key?\""), false); return false; } };
     $("#dHowEleven", m.box).onclick = elevenGuide;
-=======
-      const k = $("#dKey", m.box).value.trim(); if (!k) return true; try { if (V.A && V.A.saveGeminiApiKey) { V.A.saveGeminiApiKey(k); await sleep(400); } await V.api("/api/settings/api-key", {api_key: k}); return true; } catch (e) { msg(L("المفتاح شكله مش صحيح. اضغط «إزاي أجيب المفتاح؟»", "The key looks invalid. Tap \"How do I get a key?\""), false); return false; } };
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     $("#dHowGroq", m.box).onclick = groqGuide;
     $("#dHow", m.box).onclick = keyGuide;
     $("#dTest", m.box).onclick = async () => { msg(L("بجرّب المفتاح...", "Testing key..."), true); if (!(await saveKey())) return; try { await V.api("/api/ai/test", {}); msg(L("المفتاح شغال والمستر جاهز.", "Key works — the teacher is ready."), true); } catch (e) { msg(e.code === "AI_SETUP" ? L("المفتاح مش مقبول، اتأكد إنك نسخته كامل.", "Key rejected — make sure you copied all of it.") : e.code === "AI_BUSY" ? L("الخدمة مشغولة دلوقتي، المفتاح غالبًا سليم.", "Service is busy; the key is probably fine.") : e.message, false); } };
@@ -172,7 +163,6 @@ function keyGuide() {
   draw();
 }
 
-<<<<<<< HEAD
 function elevenGuide() {
   const steps = [
     [L("افتح موقع ElevenLabs", "Open ElevenLabs"), L("افتح الرابط ده من المتصفح:", "Open this link in your browser:"), "elevenlabs.io/app/settings/api-keys"],
@@ -192,8 +182,6 @@ function elevenGuide() {
   draw();
 }
 
-=======
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 /* ---------- settings + feedback ---------- */
 function openSettings() {
   const rem = V.store.get("v_reminders") === 1, tts = V.store.get("v_tts", 1) === 1;
@@ -201,7 +189,6 @@ function openSettings() {
     <div class="list" style="margin-top:14px">
       <button class="tile" id="sData"><span class="num">01</span><span><span class="tt">${L("بياناتي والمفتاح", "Profile & key")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
       <button class="tile" id="sLang"><span class="num">02</span><span><span class="tt">${L("اللغة", "Language")}: ${V.lang === "en" ? "English → العربية" : "العربية → English"}</span></span><span class="ar">${V.ico("arrow")}</span></button>
-<<<<<<< HEAD
       <button class="tile" id="sTts"><span class="num">03</span><span><span class="tt">${L("صوت المستر الطبيعي", "Natural teacher voice")}: ${tts ? L("شغّال", "ON") : L("مقفول", "OFF")}</span><span class="ds" style="display:block">${L("بيستخدم ElevenLabs Flash v2.5 فائق السرعة (وGemini احتياطي فقط).", "Uses ultra-fast ElevenLabs Flash v2.5 (Gemini fallback only).")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
       <div class="card" style="padding:12px;margin:4px 0;border:1px solid rgba(56,243,255,.35);background:rgba(10,18,38,.75)">
         <div class="tt" style="font-size:13.5px;margin-bottom:6px">🎙️ ${L("مفتاح صوت ElevenLabs (فائق السرعة)", "ElevenLabs Voice Key (Ultra-Fast)")}</div>
@@ -212,9 +199,6 @@ function openSettings() {
         <button class="btn line sm" id="sElevenHow" style="width:100%">🔑 ${L("إزاي أجيب مفتاح ElevenLabs؟", "How do I get an ElevenLabs key?")}</button>
         <div id="sElevenMsg" class="small" style="margin-top:6px;display:none;font-weight:700"></div>
       </div>
-=======
-      <button class="tile" id="sTts"><span class="num">03</span><span><span class="tt">${L("صوت المستر الطبيعي", "Natural teacher voice")}: ${tts ? L("شغّال", "ON") : L("مقفول", "OFF")}</span><span class="ds" style="display:block">${L("بيستخدم Gemini للصوت الطبيعي، ويعيد المحاولة تلقائيًا عند حدوث مشكلة.", "Uses Gemini natural voice and automatically retries if a problem occurs.")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       <button class="tile" id="sUpd"><span class="num">04</span><span><span class="tt">${L("شوف التحديثات", "Check for updates")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
       <button class="tile" id="sTut"><span class="num">05</span><span><span class="tt">${L("إعادة الجولة", "Replay tour")}</span></span><span class="ar">${V.ico("arrow")}</span></button>
       ${V.A ? `<button class="tile" id="sRem"><span class="num">06</span><span><span class="tt">${L("تذكيرات المستر", "Study reminders")}: ${rem ? L("شغّالة", "ON") : L("مقفولة", "OFF")}</span></span><span class="ar">${V.ico("arrow")}</span></button>` : ""}
@@ -226,7 +210,6 @@ function openSettings() {
   on("#sData", async () => { m.close(); await dataForm(false); });
   on("#sLang", () => { V.setLang(V.lang === "en" ? "ar" : "en"); m.close(); V.home(); });
   on("#sTts", () => { V.store.set("v_tts", tts ? 0 : 1); m.close(); openSettings(); });
-<<<<<<< HEAD
   on("#sElevenHow", () => elevenGuide());
   on("#sElevenSave", async () => {
     const inp = $("#sElevenIn", m.box), msgEl = $("#sElevenMsg", m.box);
@@ -243,8 +226,6 @@ function openSettings() {
       msgEl.textContent = e.message || L("تعذر حفظ المفتاح.", "Could not save key.");
     }
   });
-=======
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
   on("#sUpd", async () => { m.close(); await checkUpdates(true); });
   on("#sTut", async () => { m.close(); await tutorial(true); });
   on("#sRem", () => { try { if (rem) V.A.cancelDailyReminder(); else { V.A.requestNotifications(); V.A.scheduleDailyReminder(10, 0); } } catch (e) {} V.store.set("v_reminders", rem ? 0 : 1); m.close(); V.toast(rem ? L("اتوقفت", "Turned off") : L("اتفعلت", "Turned on")); });
@@ -394,7 +375,6 @@ async function boot() {
   if ($("#themeOrb")) $("#themeOrb").onclick = () => V.theme && V.theme.cycle();
   const vo = $("#voiceOrb");
   if (vo) {
-<<<<<<< HEAD
     const syncVo = () => {
       vo.textContent = "⚡";
       vo.title = "صوت ElevenLabs Flash v2.5 فائق السرعة (Gemini احتياطي)";
@@ -403,29 +383,6 @@ async function boot() {
     syncVo();
     vo.onclick = () => {
       V.toast && V.toast("⚡ ElevenLabs Flash v2.5 فائق السرعة (Gemini احتياطي · بدون Edge أو صوت الجهاز)", 2400);
-=======
-    const modes = ["gemini"];
-    const meta = {
-      egyptian: ["🇪🇬", "صوت مصري عامي (NAMAA / EGTTS)"],
-      neural: ["🎙️", "صوت مصري سلس (edge-tts)"],
-      fast:   ["⚡", "صوت فوري من الجهاز حسب الدولة"],
-      gemini: ["✨", "صوت Gemini الذكي"]
-    };
-    const syncVo = () => {
-      const m = "gemini";
-      const [ico, lbl] = meta[m] || meta.neural;
-      vo.textContent = ico;
-      vo.title = lbl;
-      vo.classList.toggle("is-gem", m === "gemini");
-    };
-    syncVo();
-    vo.onclick = () => {
-      const cur = "gemini";
-      const nxt = modes[(modes.indexOf(cur) + 1) % modes.length];
-      V.voice && V.voice.setMode ? V.voice.setMode(nxt) : V.store.set("v_voice_mode", nxt);
-      syncVo();
-      V.toast && V.toast("صوت Gemini TTS فقط — تحميل مسبق وإعادة محاولة تلقائية", 2200);
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     };
   }
   $("#feedbackBtn").onclick = openFeedback;

@@ -52,7 +52,6 @@
     ],
   };
 
-<<<<<<< HEAD
   // Distinct ElevenLabs Flash v2.5 voice profile for EVERY real teacher (m1..m4, f1..f4)
   const TEACHER_VOICES = {
     m1: { teacher_id: "m1", eleven_voice_id: "pNInz6obpgDQGcFmaJgB", gv: "Orus",       gender: "m", speed: 1.06 }, // الأستاذ سيد
@@ -74,31 +73,6 @@
     { eleven_voice_id: "EXAVITQu4vr4xnSDxMaL", gv: "Sulafat", gender: "f", speed: 1.08 },
     { eleven_voice_id: "MF3mGyEYCl7XYWbV9V6O", gv: "Gacrux",  gender: "f", speed: 1.05 },
     { eleven_voice_id: "AZnzlk1XvdvUeBnXmlld", gv: "Aoede",   gender: "f", speed: 1.11 },
-=======
-  // Distinct voice profile for EVERY real teacher (m1..m4, f1..f4)
-  const TEACHER_VOICES = {
-    m1: { edge_voice: "ar-EG-ShakirNeural", pitch: "-4Hz", rate: "+4%", gender: "m" },   // الأستاذ سيد (هادئ وواثق)
-    m2: { edge_voice: "ar-SA-HamedNeural",  pitch: "-18Hz", rate: "-2%", gender: "m" },  // أبو حميد (تقيل ودمه خفيف)
-    m3: { edge_voice: "ar-EG-ShakirNeural", pitch: "+16Hz", rate: "+16%", gender: "m" }, // المستر شاكوش (شاب نشيط وسريع)
-    m4: { edge_voice: "ar-JO-TaimNeural",   pitch: "-24Hz", rate: "-10%", gender: "m" }, // الحاج عزت (كبير ورزين)
-    f1: { edge_voice: "ar-EG-SalmaNeural",  pitch: "-2Hz", rate: "+3%", gender: "f" },   // مس نجلاء (دافية ومشجعة)
-    f2: { edge_voice: "ar-EG-SalmaNeural",  pitch: "+18Hz", rate: "+12%", gender: "f" }, // مس فيفي (خفيفة الدم)
-    f3: { edge_voice: "ar-SA-ZariyahNeural",pitch: "-14Hz", rate: "-6%", gender: "f" },  // طنط سوسو (حنونة وهادية)
-    f4: { edge_voice: "ar-AE-FatimaNeural", pitch: "+12Hz", rate: "+15%", gender: "f" }, // مس دودو (نشيطة ومتحمسة)
-  };
-  // Distinct student voice pool so YOU, your friend, and EVERY classmate sound completely different!
-  const STUDENT_VOICES = [
-    { edge_voice: "ar-AE-HamdanNeural", pitch: "+10Hz", rate: "+12%", gender: "m" },
-    { edge_voice: "ar-LB-RamiNeural",   pitch: "+14Hz", rate: "+10%", gender: "m" },
-    { edge_voice: "ar-JO-TaimNeural",   pitch: "+18Hz", rate: "+14%", gender: "m" },
-    { edge_voice: "ar-SA-HamedNeural",  pitch: "+8Hz",  rate: "+13%", gender: "m" },
-    { edge_voice: "ar-JO-SanaNeural",   pitch: "+6Hz",  rate: "+10%", gender: "f" },
-    { edge_voice: "ar-LB-LaylaNeural",  pitch: "+8Hz",  rate: "+11%", gender: "f" },
-    { edge_voice: "ar-AE-FatimaNeural", pitch: "-6Hz",  rate: "+8%",  gender: "f" },
-    { edge_voice: "ar-EG-ShakirNeural", pitch: "+24Hz", rate: "+18%", gender: "m" },
-    { edge_voice: "ar-EG-SalmaNeural",  pitch: "-12Hz", rate: "+6%",  gender: "f" },
-    { edge_voice: "ar-SA-ZariyahNeural",pitch: "+14Hz", rate: "+10%", gender: "f" },
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
   ];
   function getTeacherVoice(tch) {
     if (tch && TEACHER_VOICES[tch.id]) return TEACHER_VOICES[tch.id];
@@ -116,7 +90,6 @@
   let _centerAudio = null;
 
   async function fetchTtsUrl(text, voiceProfile = null) {
-<<<<<<< HEAD
     const clean = String(text || "").trim().slice(0, 240);
     if (!clean) return null;
     const vp = voiceProfile || TEACHER_VOICES.m1;
@@ -126,17 +99,6 @@
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 9000);
-=======
-    const clean = String(text || "").trim().slice(0, 220);
-    if (!clean) return null;
-    const vp = voiceProfile || TEACHER_VOICES.m1;
-    const lang = V.lang === "en" ? "en" : "ar";
-    const key = `${vp.edge_voice}|${vp.rate}|${vp.pitch}|${lang}|${clean}`;
-    if (audioCache.has(key)) return audioCache.get(key);
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5000);
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       const res = await fetch(V.net("/api/tts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -144,24 +106,16 @@
         body: JSON.stringify({
           text: clean,
           lang,
-<<<<<<< HEAD
           teacher_id: vp.teacher_id || "",
           voice_id: vp.eleven_voice_id || undefined,
           voice: vp.gv || "Orus",
           gender: vp.gender || "m",
           speed: vp.speed || 1.08,
-=======
-          gender: vp.gender || "m",
-          edge_voice: vp.edge_voice,
-          rate: vp.rate,
-          pitch: vp.pitch,
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
         }),
       });
       clearTimeout(timer);
       if (!res.ok) return null;
       const blob = await res.blob();
-<<<<<<< HEAD
       if (!blob || blob.size < 256) return null;
       const url = URL.createObjectURL(blob);
       if (audioCache.size > 120) {
@@ -169,10 +123,6 @@
         try { URL.revokeObjectURL(audioCache.get(fk)); } catch (e) {}
         audioCache.delete(fk);
       }
-=======
-      const url = URL.createObjectURL(blob);
-      if (audioCache.size > 100) audioCache.delete(audioCache.keys().next().value);
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       audioCache.set(key, url);
       return url;
     } catch (e) { return null; }
@@ -194,11 +144,7 @@
         if (_teacherAudio) { try { _teacherAudio.pause(); } catch (e) {} }
       } else {
         if (_centerAudio) { try { _centerAudio.pause(); } catch (e) {} }
-<<<<<<< HEAD
         if (_teacherAudio) { try { _teacherAudio.pause(); } catch (e) {} }
-=======
-      if (_teacherAudio) { try { _teacherAudio.pause(); } catch (e) {} }
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       }
       const a = new Audio(url);
       a.volume = 1.0;
@@ -210,31 +156,11 @@
         if (!isTeacherCh && _centerAudio === a) _centerAudio = null;
       };
       a.onended = done;
-<<<<<<< HEAD
       a.onerror = done;
       a.play().catch(done);
       return;
     }
     if (onState) onState(false);
-=======
-      a.onerror = () => { done(); fallbackWebSpeech(clean, voiceProfile); };
-      a.play().catch(() => { done(); fallbackWebSpeech(clean, voiceProfile); });
-      return;
-    }
-    fallbackWebSpeech(clean, voiceProfile, onState);
-  }
-  function fallbackWebSpeech(text, voiceProfile = null, onState = null) {
-    try {
-      if (!("speechSynthesis" in window)) { if (onState) onState(false); return; }
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = V.lang === "en" ? "en-US" : "ar-EG";
-      u.rate = 1.0;
-      u.onend = () => { if (onState) onState(false); };
-      u.onerror = () => { if (onState) onState(false); };
-      if (onState) onState(true);
-      window.speechSynthesis.speak(u);
-    } catch (e) { if (onState) onState(false); }
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
   }
 
   V.openCenter = function (opts = {}) {
@@ -295,13 +221,10 @@
         #vCenterOverlay .vc-keys button{background:#2b3542;border-radius:99px;padding:9px 0;font-size:16px;font-weight:800}
         #vCenterOverlay .vc-keys button[data-k="="]{background:#159a6c}
         @media (max-width:480px){.vc-dock{grid-template-columns:repeat(2,52px)!important;gap:7px!important}#vCenterOverlay .vc-act{width:52px;height:52px}#vCenterOverlay .vc-act i{font-size:18px}.vc-act span{font-size:9px}#vcJoy{transform:scale(.88);transform-origin:left bottom}}
-<<<<<<< HEAD
         .vc-zoom{position:absolute;left:12px;top:12px;display:flex;align-items:center;gap:6px;background:rgba(20,26,34,.82);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.16);border-radius:99px;padding:4px 6px;z-index:8;direction:ltr}
         #vCenterOverlay .vc-zoom button{width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.12);color:#fff;font-size:17px;font-weight:900;display:flex;align-items:center;justify-content:center;padding:0;line-height:1}
         #vCenterOverlay .vc-zoom button:hover{background:#1c7ed6}
         #vCenterOverlay .vc-zoom .vc-zval{min-width:46px;width:auto;padding:0 8px;border-radius:99px;font-size:12px;font-weight:800;background:rgba(34,193,232,.2);color:#7ef9ff}
-=======
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
         #vcToast{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:min(92%,420px);background:rgba(20,26,34,.92);border-radius:99px;padding:9px 18px;font-size:13px;font-weight:800;text-align:center;direction:rtl;z-index:8;pointer-events:none;opacity:0;transition:opacity .25s}
         #vcToast.on{opacity:1}
         #vcLoader{position:absolute;inset:0;z-index:20;background:linear-gradient(rgba(16,22,30,.72),rgba(16,22,30,.95)),url(/static/art/voltage_center_hero.jpg) center/cover;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:10px;padding:28px 20px calc(36px + env(safe-area-inset-bottom,0px));text-align:center;direction:rtl}
@@ -319,14 +242,11 @@
       <div class="vc-stage">
         <canvas id="vcCanvas"></canvas>
         <div id="vcLabels"></div>
-<<<<<<< HEAD
         <div class="vc-zoom" aria-label="تكبير">
           <button id="vcZoomOut" type="button" title="${L("تصغير", "Zoom out")}">−</button>
           <button id="vcZoomVal" type="button" class="vc-zval" title="${L("إرجاع أو تكبير السبورة", "Reset / Board zoom")}">1.0×</button>
           <button id="vcZoomIn" type="button" title="${L("تكبير", "Zoom in")}">+</button>
         </div>
-=======
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
         <div id="vcJoy"><div id="vcKnob"></div></div>
         <div class="vc-dock">
           ${ic("vcHand", "✋", L("ارفع إيدك", "Raise"))}${ic("vcSit", "🪑", L("اقعد", "Sit"))}
@@ -370,11 +290,7 @@
     const player = { x: 0, z: 7.3, yaw: Math.PI, pitch: -.06, y: 0, vy: 0, jumping: false, sitting: false, walking: false, entered: false, strikes: 0, handUntil: 0, lastScoldTs: 0, lastMoveCommentTs: 0, movingWhileExplainMs: 0 };
     let lessonIdx = 0, boardText = server.board_text || `${server.name}\n• ${script[0]}`;
     let shownBoard = null, boardStart = 0, boardPaint = 0, boardDone = false;
-<<<<<<< HEAD
     let doorOpen = 0, doorTarget = 0, view = 0, zoom = 1.0, zoomTarget = 1.0, remoteMembers = [], clickable = [], lastSpokenSay = "", activeFriend = null;
-=======
-    let doorOpen = 0, doorTarget = 0, view = 0, remoteMembers = [], clickable = [], lastSpokenSay = "", activeFriend = null;
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     const spokenSeen = {}, smooth = {}, sayUntil = {};
     const lookOf = a => { a = a || {}; return { skin: a.skin, hair: a.hairColor, style: a.hair === "hijab" ? "hijab" : "short", hijab: a.outfitColor, female: a.hair === "hijab", shirt: a.outfitColor, pants: a.pantsColor, glasses: a.glasses ? "#222222" : 0, build: .92 }; };
     // background classmates only in the solo demo, so they are never mistaken for real players
@@ -581,25 +497,17 @@
       if (e.code === "KeyF") doSitToggle();
       if (e.code === "KeyC") toggleCalc();
       if (e.code === "KeyV") cycleView();
-<<<<<<< HEAD
       if (e.code === "Equal" || e.code === "NumpadAdd") setZoom(zoomTarget + 0.35);
       if (e.code === "Minus" || e.code === "NumpadSubtract") setZoom(zoomTarget - 0.35);
       if (e.code === "Digit0" || e.code === "Numpad0") setZoom(1.0);
       if (e.code === "KeyZ") setZoom(zoomTarget > 1.4 ? 1.0 : 2.2);
-=======
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     };
     const onKeyUp = e => { keys[e.code] = false; };
     const onMove = e => {
       if (!drag || e.pointerId !== drag.id) return;
-<<<<<<< HEAD
       const _sens = 1 / Math.sqrt(Math.max(1, zoom));
       player.yaw -= (e.clientX - drag.x) * .0058 * _sens;
       player.pitch = Math.max(-.7, Math.min(.6, player.pitch - (e.clientY - drag.y) * .004 * _sens));
-=======
-      player.yaw -= (e.clientX - drag.x) * .0058;
-      player.pitch = Math.max(-.7, Math.min(.6, player.pitch - (e.clientY - drag.y) * .004));
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       drag.moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y);
       drag.x = e.clientX; drag.y = e.clientY;
     };
@@ -659,7 +567,6 @@
       view = (view + 1) % 3; mark("#vcView", view);
       toast([L("الكاميرا: بعينك", "Camera: first person"), L("الكاميرا: من ورا", "Camera: third person"), L("الكاميرا: على السبورة", "Camera: board")][view], 1600);
     }
-<<<<<<< HEAD
     function setZoom(val) {
       zoomTarget = Math.max(1.0, Math.min(3.2, Math.round(Number(val) * 20) / 20));
       const zb = $("#vcZoomVal");
@@ -699,8 +606,6 @@
     window.addEventListener("pointerup", onPinchEnd);
     window.addEventListener("pointercancel", onPinchEnd);
 
-=======
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     function toggleDoor() {
       if (Math.hypot(player.x, player.z - ROOM.doorZ) > 2.4) { toast(L("قرّب من الباب الأول.", "Walk up to the door first.")); return; }
       if (doorTarget && Math.abs(player.z - ROOM.doorZ) < .5 && Math.abs(player.x) < 1.1) { toast(L("ابعد عن فتحة الباب علشان يتقفل.", "Step out of the doorway to close it.")); return; }
@@ -941,12 +846,8 @@
         while (d > .3 && (ex() < -6.2 || ex() > 6.2 || ez() < -5.7 || ez() > 8.1 )) d -= .15;
         eye = [ex(), eye[1] + .55, ez()]; pitch = player.pitch - .22;
       } else if (view === 2) { eye = [0, 2.6, cv.width < cv.height ? 2.4 : -.6]; yaw = Math.PI; pitch = -.04; }
-<<<<<<< HEAD
       zoom += (zoomTarget - zoom) * Math.min(1, dt * 10);
       R.begin(eye, yaw, pitch, zoom);
-=======
-      R.begin(eye, yaw, pitch);
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       // third person looks over the partition like a dollhouse, so skip it when it would block the view
       VWorld.drawRoom(R, tex, { door: doorOpen, t, cut: view === 1 && (player.z - ROOM.doorZ) * (eye[2] - ROOM.doorZ) < 0 });
       VWorld.drawPerson(R, { x: tState.x, z: tState.z, yaw: tState.yaw, look: matchedTeacher.look, walk: moving, talk: tState.talking, write: tState.turning && !moving, angry: tState.scolding, t });
@@ -983,15 +884,9 @@
       destroyed = true;
       cancelAnimationFrame(raf); clearInterval(syncTimer); clearTimeout(toastTimer);
       [_centerAudio, _teacherAudio].forEach(a => { if (a) try { a.pause(); } catch (e) {} });
-<<<<<<< HEAD
       if (rec) try { rec.stop(); } catch (e) {}
       cv.removeEventListener("wheel", onWheel);
       [["resize", resize], ["keydown", onKeyDown], ["keyup", onKeyUp], ["pointermove", onMove], ["pointermove", onPinchMove], ["pointerup", onUp], ["pointerup", onPinchEnd], ["pointercancel", onUp], ["pointercancel", onPinchEnd]].forEach(([n, f]) => window.removeEventListener(n, f));
-=======
-      try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
-      if (rec) try { rec.stop(); } catch (e) {}
-      [["resize", resize], ["keydown", onKeyDown], ["keyup", onKeyUp], ["pointermove", onMove], ["pointerup", onUp], ["pointercancel", onUp]].forEach(([n, f]) => window.removeEventListener(n, f));
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       document.removeEventListener("fullscreenchange", onFs);
       document.removeEventListener("webkitfullscreenchange", onFs);
       if (fsEl()) try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {}

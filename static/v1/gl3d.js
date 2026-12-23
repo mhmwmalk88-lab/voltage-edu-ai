@@ -82,7 +82,6 @@
       if (o.tex) { gl.bindTexture(gl.TEXTURE_2D, o.tex.t); gl.uniform2f(U.REP, o.rx || 1, o.ry || 1); }
       gl.drawArrays(gl.TRIANGLES, 0, g.n);
     }
-<<<<<<< HEAD
     function begin(eye, yaw, pitch, zoom = 1) {
       const w = canvas.width, h = canvas.height;
       gl.viewport(0, 0, w, h); gl.enable(gl.DEPTH_TEST); gl.clearColor(.08, .09, .11, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -90,13 +89,6 @@
       const z = Math.max(0.85, Math.min(3.4, Number(zoom) || 1));
       const baseFov = w < h ? 78 : 62;
       const f = 1 / Math.tan((baseFov / z) * Math.PI / 360), n = .08, far = 60;
-=======
-    function begin(eye, yaw, pitch) {
-      const w = canvas.width, h = canvas.height;
-      gl.viewport(0, 0, w, h); gl.enable(gl.DEPTH_TEST); gl.clearColor(.08, .09, .11, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      // wider vertical angle in portrait so the room never feels like a keyhole
-      const f = 1 / Math.tan((w < h ? 78 : 62) * Math.PI / 360), n = .08, far = 60;
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
       const P = new Float32Array([f * h / w, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + n) / (n - far), -1, 0, 0, 2 * far * n / (n - far), 0]);
       const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
       const F = [sy * cp, sp, cy * cp], R = [-cy, 0, sy], Up = [-sy * sp, cp, -cy * sp];

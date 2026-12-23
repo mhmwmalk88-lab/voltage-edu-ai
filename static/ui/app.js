@@ -329,19 +329,11 @@ function pickTeacher() {
   const tg = $("#tg", g); tg.innerHTML = TEACHERS.map(t => `<div class="tcard ${t.id === last ? "sel" : ""}" data-id="${t.id}"><canvas width="220" height="230"></canvas><b>${t.name}</b><small>${t.desc}</small><button class="try" data-t="${t.id}">🔊 جرّب الصوت</button></div>`).join("");
   tg.querySelectorAll(".tcard").forEach(c => { try { Classroom.preview(c.querySelector("canvas"), c.dataset.id); } catch (e) { console.error(e); } });
   $("#vx", g).onclick = () => g.close();
-<<<<<<< HEAD
   let _tryAudio = null; tg.querySelectorAll(".try").forEach(b => b.onclick = async e => { e.stopPropagation(); const v = TEACHERS.find(x => x.id === b.dataset.t); try { if (_tryAudio) { _tryAudio.pause(); _tryAudio = null; } const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "أهلا يا " + (S.name || "بطل") + "، أنا " + v.name + "، يلا نذاكر سوا!", teacher_id: v.id, speed: Math.max(0.75, Math.min(1.2, Number(v.rate) || 1.08)), lang: "ar" }) }); if (!r.ok) return; const bl = await r.blob(); _tryAudio = new Audio(URL.createObjectURL(bl)); _tryAudio.play().catch(() => {}); } catch (er) {} });
   tg.querySelectorAll(".tcard").forEach(c => c.onclick = () => { S.teacher = TEACHERS.find(x => x.id === c.dataset.id); localStorage.setItem("v_teacher", S.teacher.id); g.close(); openPlayer(); });
 }
 let room = null, playerGen = 0;
 function closePlayer() { const p = $("#player"); if (!p) return; playerGen++; if (room) { room.stopSpeech(); room.stop(); room = null; } if (A && A.restoreOrientation) A.restoreOrientation(); p.remove(); setBar(true); }
-=======
-  tg.querySelectorAll(".try").forEach(b => b.onclick = e => { e.stopPropagation(); const v = TEACHERS.find(x => x.id === b.dataset.t); try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance("أهلا يا " + (S.name || "بطل") + "، أنا " + v.name + "، يلا نذاكر سوا!"); u.lang = "ar-EG"; u.pitch = v.pitch; u.rate = v.rate; speechSynthesis.speak(u); } catch (er) {} });
-  tg.querySelectorAll(".tcard").forEach(c => c.onclick = () => { S.teacher = TEACHERS.find(x => x.id === c.dataset.id); localStorage.setItem("v_teacher", S.teacher.id); try { speechSynthesis.cancel(); } catch (e) {} g.close(); openPlayer(); });
-}
-let room = null, playerGen = 0;
-function closePlayer() { const p = $("#player"); if (!p) return; playerGen++; if (room) { room.stopSpeech(); room.stop(); room = null; } try { speechSynthesis.cancel(); } catch (e) {} if (A && A.restoreOrientation) A.restoreOrientation(); p.remove(); setBar(true); }
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 async function openPlayer() {
   const gen = ++playerGen; const alive = () => gen === playerGen && $("#player");
   setBar(false); const p = document.createElement("div"); p.id = "player"; p.innerHTML = `<div class="pl-top"><button id="plBack">✕</button><span class="live">● LIVE</span><span class="ttl">${esc(S.lesson)}</span><span id="viewers">👀 1</span></div><div class="stagebox" id="stbox"><canvas id="cv"></canvas><div class="say" id="say" style="display:none"></div><div class="bubble" id="bubble" style="display:none"></div><div class="ctl" id="ctl"><div class="seek"><i id="sk" style="width:0"></i><u id="skd" style="left:0"></u></div><div class="r"><button id="pp">⏸</button><span id="tmr">0:00</span><span class="livebtn">● LIVE</span><span class="sp"></span><button id="fs">⛶</button></div></div><div class="prep" id="prep"><div class="spin" id="pspin"></div><div class="msg" id="pmsg">${pick(FUNNY_PREP)}</div><strong id="pcnt">0:00</strong><small id="psub">المستر بيحضّر الحصة</small></div></div>`;

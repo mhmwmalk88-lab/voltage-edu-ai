@@ -64,10 +64,6 @@ function playRealAdhan(prayerLabel = "") {
 
   const stopAll = () => {
     try { if (_activeAdhanAudio) { _activeAdhanAudio.pause(); _activeAdhanAudio = null; } } catch(e){}
-<<<<<<< HEAD
-=======
-    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e){}
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
     ov.remove();
   };
   ov.querySelector("#adStopBtn").onclick = stopAll;

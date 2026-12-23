@@ -2,9 +2,4 @@ Flask>=3.0,<4
 requests>=2.31
 python-dotenv>=1.0
 pypdf>=4.0
-<<<<<<< HEAD
-=======
-edge-tts>=6.1
-gradio_client>=1.0
->>>>>>> de4399b2652a8d532479df46749acaacb0d61191
 gunicorn>=22.0
