@@ -1947,3 +1947,12 @@ body.v4-living::after {
 .b-card:hover, .list .tile:hover {
   border-color: rgba(0, 240, 255, 0.6) !important;
 }
+
+/* online mode: rounded, smooth controls */
+.von .btn,.von button{border-radius:999px;transition:transform .18s cubic-bezier(.3,1.6,.5,1),filter .2s}
+.von .btn:active,.von button:active{transform:scale(.94)}
+.von .btn:hover{filter:brightness(1.08)}
+.von .card{border-radius:22px}
+.von input,.von select,.von textarea{border-radius:16px;min-height:44px}
+.von input[type=checkbox]{min-height:0}
+.von input[type=color]{min-height:36px;border-radius:10px}

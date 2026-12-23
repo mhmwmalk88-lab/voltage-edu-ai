@@ -25,8 +25,8 @@ API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 MODEL_FAST = os.getenv("GEMINI_MODEL_FAST", os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")).strip()
 MODEL_PRO = os.getenv("GEMINI_MODEL_PRO", "gemini-2.5-flash").strip()
 MODEL = MODEL_FAST
-APP_VERSION = "1.0.0"
-APP_VERSION_CODE = 11
+APP_VERSION = "2.0.1"
+APP_VERSION_CODE = 12
 # Default OTA channel: the update.json published with every GitHub Release (see .github/workflows/android.yml).
 DEFAULT_UPDATE_MANIFEST_URL = "https://github.com/mhmwmalk88-lab/voltage-edu-ai/releases/latest/download/update.json"
 UPDATE_MANIFEST_URL = os.getenv("VOLTAGE_UPDATE_MANIFEST_URL", DEFAULT_UPDATE_MANIFEST_URL).strip()
@@ -591,9 +591,16 @@ def check_update_manifest():
         if size_bytes < 1 or size_bytes > 120 * 1024 * 1024:
             raise ValueError("حجم ملف التحديث غير مقبول.")
         save_remote_cfg(data)
-        available = version_code > APP_VERSION_CODE
+        try:
+            requested_code = int(request.args.get("current_version_code", APP_VERSION_CODE))
+            if requested_code < 0 or requested_code > 2_147_483_647:
+                raise ValueError("Invalid client version code.")
+        except (TypeError, ValueError):
+            requested_code = APP_VERSION_CODE
+        client_code = requested_code if requested_code > 0 else APP_VERSION_CODE
+        available = version_code > client_code
         return jsonify(ok=True, configured=True, update_available=available,
-                       current_version=APP_VERSION, current_version_code=APP_VERSION_CODE,
+                       current_version=APP_VERSION, current_version_code=client_code,
                        version=version, version_code=version_code, apk_url=apk_url,
                        sha256=sha256, size_bytes=size_bytes, notes=notes,
                        min_version_code=int(data.get("min_version_code", 0) or 0))
@@ -614,15 +621,21 @@ def check_style_update():
         if not str(mr.url).startswith("https://"):
             raise ValueError("رابط ملف تحديث التصميم غير آمن.")
         manifest = mr.json()
+        if manifest.get("enabled") is False:
+            STYLE_PENDING_PATH.unlink(missing_ok=True)
+            return jsonify(ok=True, configured=True, update_available=False,
+                           channel_enabled=False, message="قناة تحديث التصميم متوقفة مؤقتًا لحين نشر إصدار موثوق.")
         version = str(manifest.get("version", "")).strip()[:32]
         version_code = int(manifest.get("version_code", 0))
         css_url = str(manifest.get("css_url", "")).strip()
         sha256 = str(manifest.get("sha256", "")).strip().lower()
         size_bytes = int(manifest.get("size_bytes", 0))
         notes = str(manifest.get("notes", "تحسينات جديدة للتصميم"))[:500]
-        current_code = 1
+        # Share the app's monotonic build number so legacy CSS manifests
+        # (for example code 2) cannot appear newer than the installed app.
+        current_code = APP_VERSION_CODE
         try:
-            current_code = int(STYLE_VERSION_PATH.read_text(encoding="utf-8").strip())
+            current_code = max(current_code, int(STYLE_VERSION_PATH.read_text(encoding="utf-8").strip()))
         except Exception:
             pass
         if not version or version_code < 1 or not css_url.startswith("https://"):
@@ -661,9 +674,17 @@ def apply_style_update():
         mr = requests.get(STYLE_MANIFEST_URL, timeout=(5, 12), headers={"Accept": "application/json"})
         mr.raise_for_status()
         manifest = mr.json()
+        if manifest.get("enabled") is False:
+            STYLE_PENDING_PATH.unlink(missing_ok=True)
+            return jsonify(ok=False, message="قناة تحديث التصميم متوقفة مؤقتًا."), 409
         version_code = int(manifest.get("version_code", 0))
-        if version_code < 2:
-            raise ValueError("رقم إصدار التصميم غير صالح.")
+        current_code = APP_VERSION_CODE
+        try:
+            current_code = max(current_code, int(STYLE_VERSION_PATH.read_text(encoding="utf-8").strip()))
+        except Exception:
+            pass
+        if version_code <= current_code:
+            raise ValueError("تحديث التصميم ليس أحدث من الإصدار المثبت.")
         STYLE_PENDING_PATH.replace(STYLE_ACTIVE_PATH)
         STYLE_VERSION_PATH.write_text(str(version_code), encoding="utf-8")
         return jsonify(ok=True, version_code=version_code)
@@ -673,7 +694,7 @@ def apply_style_update():
 
 @app.get("/api/style/current.css")
 def current_style_css():
-    path = ROOT / "static" / "v1" / "v1.css"
+    path = STYLE_ACTIVE_PATH if STYLE_ACTIVE_PATH.is_file() else ROOT / "static" / "v1" / "v1.css"
     try:
         return Response(path.read_bytes(), mimetype="text/css",
                         headers={"Cache-Control": "no-store, max-age=0"})
@@ -691,6 +712,11 @@ def full_ota_check():
         if not str(r.url).startswith("https://"):
             raise ValueError("Manifest URL must use HTTPS.")
         m = r.json()
+        if m.get("enabled") is False:
+            FULL_OTA_PENDING.unlink(missing_ok=True)
+            return jsonify(ok=True, update_available=False, channel_enabled=False,
+                           current_version_code=APP_VERSION_CODE,
+                           message="قناة تحديث الملفات متوقفة مؤقتًا لحين نشر حزمة جديدة.")
         version = str(m.get("version", "")).strip()[:40]
         code = int(m.get("version_code", 0))
         url = str(m.get("bundle_url", "")).strip()
@@ -702,9 +728,10 @@ def full_ota_check():
             raise ValueError("Invalid SHA-256.")
         if size < 1 or size > 120 * 1024 * 1024:
             raise ValueError("Invalid OTA bundle size.")
-        current = 0
+        # Never offer a legacy full-OTA bundle older than the installed app.
+        current = APP_VERSION_CODE
         try:
-            current = int(FULL_OTA_VERSION.read_text(encoding="utf-8").strip())
+            current = max(current, int(FULL_OTA_VERSION.read_text(encoding="utf-8").strip()))
         except Exception:
             pass
         available = code > current
@@ -741,7 +768,17 @@ def full_ota_apply():
         if not str(mr.url).startswith("https://"):
             raise ValueError("Manifest URL must use HTTPS.")
         manifest = mr.json()
+        if manifest.get("enabled") is False:
+            FULL_OTA_PENDING.unlink(missing_ok=True)
+            return jsonify(ok=False, message="قناة تحديث الملفات متوقفة مؤقتًا."), 409
         code = int(manifest.get("version_code", 0))
+        current_code = APP_VERSION_CODE
+        try:
+            current_code = max(current_code, int(FULL_OTA_VERSION.read_text(encoding="utf-8").strip()))
+        except Exception:
+            pass
+        if code <= current_code:
+            raise ValueError("OTA bundle is not newer than the installed app.")
         digest = str(manifest.get("sha256", "")).strip().lower()
         expected_size = int(manifest.get("size_bytes", 0))
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
@@ -824,6 +861,15 @@ def full_ota_apply():
 
 @app.get("/static/<path:filename>")
 def ota_static_files(filename):
+    # Full OTA files are stored as an overlay; serve them before bundled assets.
+    overlay_root = DATA_DIR / "ota_static"
+    overlay_file = (overlay_root / filename).resolve()
+    try:
+        overlay_file.relative_to(overlay_root.resolve())
+        if overlay_file.is_file():
+            return send_from_directory(str(overlay_root), filename)
+    except (ValueError, OSError):
+        pass
     return send_from_directory(str(ROOT / "static"), filename)
 
 @app.get("/")

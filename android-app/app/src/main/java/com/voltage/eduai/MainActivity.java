@@ -451,6 +451,20 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public int getAppVersionCode() {
+            try {
+                android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (Build.VERSION.SDK_INT >= 28) {
+                    return (int) info.getLongVersionCode();
+                }
+                return info.versionCode;
+            } catch (Exception ignored) {
+                return 0;
+            }
+        }
+
+        @JavascriptInterface
         public String getUpdateManifestUrl() {
             return getSharedPreferences("voltage_settings", MODE_PRIVATE).getString("update_manifest_url", "");
         }

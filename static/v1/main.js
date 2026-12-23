@@ -45,7 +45,12 @@ async function checkUpdates(interactive) {
   const m = V.modal(`<div class="kicker">${L("التحديثات", "UPDATES")}</div><h2>${L("بنفحص التحديثات", "Checking for updates")}</h2><div class="spin"></div><p class="sub" id="uMsg" style="text-align:center">…</p>`, {close: false});
   await sleep(350);
   let apk = null, style = null;
-  try { apk = await V.api("/api/update/check"); } catch (e) {}
+  try {
+    let installedCode = 0;
+    try { if (V.A && V.A.getAppVersionCode) installedCode = Number(V.A.getAppVersionCode()) || 0; } catch (e) {}
+    const suffix = installedCode > 0 ? ("?current_version_code=" + encodeURIComponent(installedCode)) : "";
+    apk = await V.api("/api/update/check" + suffix);
+  } catch (e) {}
   try { style = await V.api("/api/style/check"); } catch (e) {}
   const hasApk = !!(apk && apk.update_available);
   const hasStyle = !!(style && style.update_available);

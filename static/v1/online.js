@@ -19,6 +19,10 @@
       setTimeout(() => alert(L("فشل تسجيل الدخول عبر Discord (" + _de + "). تأكد من إعدادات DISCORD_CLIENT_ID و DISCORD_CLIENT_SECRET على Wispbyte.", "Discord login failed (" + _de + ").")), 500);
     }
   } catch (e) {}
+  // Online mode always talks to this server, wherever the rest of the app is running from.
+  V.ONLINE_SERVER = "http://78.154.103.30:13395";
+  V.net = path => (location.origin === V.ONLINE_SERVER ? "" : V.ONLINE_SERVER) + path;
+
   V.onlineToken = localStorage.getItem("v_online_token") || "";
   V.onlineUser = null;
 
@@ -26,9 +30,11 @@
     const headers = Object.assign({}, opts.headers || {});
     if (V.onlineToken) headers["X-Auth-Token"] = V.onlineToken;
     if (!(opts.body instanceof FormData) && opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
-    const r = await fetch(url, { ...opts, headers });
+    let r;
+    try { r = await fetch(V.net(url), { ...opts, headers }); }
+    catch (e) { throw Object.assign(new Error(L("مش قادر أوصل لسيرفر الأونلاين. اتأكد من النت وجرب تاني.", "Can't reach the online server.")), { offline: true }); }
     const data = await r.json().catch(() => ({ ok: false, error: "Server error" }));
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { status: r.status });
     return data;
   }
 
@@ -67,7 +73,7 @@
   V.openOnline = async function (startTab = "servers") {
     const sc = document.querySelector("#screen") || document.body;
     const renderAuth = () => {
-      sc.innerHTML = `<div style="max-width:560px;margin:14px auto;padding:18px">
+      sc.innerHTML = `<div class="von" style="max-width:560px;margin:14px auto;padding:18px">
         <div style="border-radius:20px;overflow:hidden;position:relative;margin-bottom:14px;box-shadow:0 12px 32px rgba(0,0,0,.45)">
           <img src="/static/art/voltage_center_hero.jpg" style="width:100%;height:170px;object-fit:cover;display:block">
           <div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(15,23,42,.2),rgba(15,23,42,.9));display:flex;flex-direction:column;justify-content:flex-end;padding:14px">
@@ -115,14 +121,14 @@
       sc.querySelector("#onDemo").onclick = () => V.openCenter && V.openCenter();
       sc.querySelector("#oaDiscord").onclick = async () => {
         try {
-          const cfg = await fetch("/api/online/oauth/config").then(r => r.json());
+          const cfg = await fetch(V.net("/api/online/oauth/config")).then(r => r.json());
           if (cfg && cfg.discord_enabled) {
-            location.href = "/api/online/oauth/discord/start";
+            location.href = V.net("/api/online/oauth/discord/start");
           } else {
             alert(L("ضيف DISCORD_CLIENT_ID و DISCORD_CLIENT_SECRET في متغيرات البيئة على Wispbyte عشان يفتح تسجيل الدخول بديسكورد تلقائي.\nوالـ Redirect URI هو:\n" + (cfg.discord_redirect || "http://78.154.103.30:13395/api/online/oauth/discord/callback"), "Add DISCORD_CLIENT_ID & DISCORD_CLIENT_SECRET in Wispbyte env vars."));
           }
         } catch (e) {
-          location.href = "/api/online/oauth/discord/start";
+          location.href = V.net("/api/online/oauth/discord/start");
         }
       };
       sc.querySelector("#oaSubmit").onclick = async () => {
@@ -145,7 +151,7 @@
 
     const renderHub = async (tab = "servers") => {
       const u = V.onlineUser;
-      sc.innerHTML = `<div style="max-width:960px;margin:10px auto;padding:12px">
+      sc.innerHTML = `<div class="von" style="max-width:960px;margin:10px auto;padding:12px">
         <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;background:rgba(15,23,42,.82);border:1px solid rgba(56,189,248,.35);border-radius:16px;padding:12px;margin-bottom:12px">
           <div>
             <strong style="color:#7ef9ff;font-size:17px">${u.device === "pc" ? "💻" : "📱"} ${esc(u.username)} ${u.role === "admin" ? "🔨" : (u.role === "teacher" ? "👨‍🏫" : "")}</strong>
@@ -445,6 +451,15 @@
       }
     };
 
+    try { await apiO("/api/online/servers"); }
+    catch (e) {
+      sc.innerHTML = `<div class="von" style="max-width:420px;margin:60px auto;padding:20px;text-align:center">
+        <h2>${L("الأونلاين مش متاح دلوقتي", "Online mode is unavailable")}</h2>
+        <p>${L("مود الأونلاين بيشتغل من السيرفر بس. اتأكد من النت أو إن السيرفر شغال.", "Online mode needs the server. Check your connection.")}</p>
+        <button id="onRetry" class="btn">${L("جرب تاني", "Try again")}</button></div>`;
+      sc.querySelector("#onRetry").onclick = () => V.openOnline(startTab);
+      return;
+    }
     if (V.onlineToken) {
       try {
         const me = await apiO("/api/online/me");
@@ -452,8 +467,7 @@
         showWarnings(me.warnings);
         return renderHub(startTab);
       } catch (e) {
-        V.onlineToken = "";
-        localStorage.removeItem("v_online_token");
+        if (e.status === 401 || e.status === 403) { V.onlineToken = ""; localStorage.removeItem("v_online_token"); }
       }
     }
     renderAuth();

@@ -1,27 +1,10 @@
-/* VOLTAGE EDU AI v2.7 — Luxury Enclosed Neon Gypsum-Board Center
- * - Zero flat blocks: glossy perspective floor, acoustic wall panels, beveled desks, backlit smartboard
- * - Real copy-paste Classroom Teacher (Classroom.prototype.drawTeacher) who EXPLAINS the lesson
- * - Teacher sees your movement, hears what you say (Mic / Chat), & reacts to every action!
- * - Compact floating mini VOLTAGE calculator (not full screen!)
- * - Smooth multiplayer interpolation for friends in the same server + Landscape fullscreen button
- * - Ultra-fast pre-warmed edge-tts cache (ZERO notebook/copy-after-teacher nagging!)
- */
+/* VOLTAGE EDU AI v3 — real-time 3D center (WebGL), see gl3d.js + world.js */
 (function () {
   const V = window.V;
   const L = (a, b) => (V && V.lang === "en" ? b : a);
   const esc = s => String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  // Preload Nano Banana wall posters
-  const POSTERS = {};
-  [
-    ["center", "/static/art/voltage_center_hero.jpg"],
-    ["arena", "/static/art/voltage_online_arena.jpg"],
-    ["home", "/static/art/voltage_home_banner.jpg"],
-  ].forEach(([k, src]) => { const im = new Image(); im.src = src; POSTERS[k] = im; });
-
-  const ROOM = { minX: -6.1, maxX: 6.1, minZ: -5.5, maxZ: 7.8, doorZ: 4.0, doorHalfW: 1.38 };
-  const DESKS = [];
-  [-3.3, 0, 3.3].forEach(dx => [-1.95, 0.0, 1.95].forEach(dz => DESKS.push({ x: dx, z: dz, w: 1.5, d: 0.72, seatZ: dz + 0.66 })));
+  const { ROOM, DESKS, SOLIDS } = window.VWorld;
 
   // Subject explanation scripts so the teacher actually EXPLAINS the lesson!
   const EXPLAIN_MAP = {
@@ -118,7 +101,7 @@
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 5000);
-      const res = await fetch("/api/tts", {
+      const res = await fetch(V.net("/api/tts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: ctrl.signal,
@@ -188,144 +171,6 @@
     } catch (e) { if (onState) onState(false); }
   }
 
-  // Render the REAL classroom teacher from V.TEACHERS using Classroom.prototype.drawTeacher!
-  function drawRealTeacher(ctx, sx, sy, scale, tchObj, state, t) {
-    if (window.V && V.Classroom && V.Classroom.prototype.drawTeacher && tchObj) {
-      const stub = Object.create(V.Classroom.prototype);
-      stub._look = tchObj.look;
-      stub.look = tchObj.look;
-      stub.teacher = tchObj;
-      stub.T = {
-        x: 0, y: 0, s: 1,
-        turn: state.turning ? 1 : 0, // 0 = facing students explaining, 1 = turned ONLY when writing!
-        vis: 1, walk: 0, walking: false,
-        mouth: state.talking ? (0.28 + Math.abs(Math.sin(t * 14)) * 0.48) : 0.08,
-        wide: 0.52, talking: !!state.talking,
-        blink: (Math.sin(t * 0.9) > 0.985) ? 1 : 0,
-        brow: state.scolding ? -0.65 : 0.14,
-        smile: state.scolding ? -0.35 : 0.62,
-        laugh: 0, tilt: state.talking ? Math.sin(t * 3.1) * 0.045 : 0,
-        bounce: state.talking ? Math.abs(Math.sin(t * 5.2)) * 2.2 : 0,
-        R: { x: state.turning ? 78 : (state.talking ? 68 + Math.sin(t * 4) * 8 : 62), y: state.turning ? -245 : (state.talking ? -206 + Math.cos(t * 3.5) * 6 : -198) },
-        L: { x: -58, y: state.talking ? -188 + Math.sin(t * 3) * 5 : -178 },
-        Rt: { x: 0, y: 0 }, Lt: { x: 0, y: 0 },
-        held: null, penColor: "cyan", hasPen: !!state.turning,
-        look: { x: 0, y: 0 },
-      };
-      stub.writing = null; stub.cursor = null;
-      stub.cup = { onTable: false, steam: 0 }; stub.case_ = { onTable: false };
-
-      ctx.save();
-      ctx.translate(sx, sy);
-      // Soft floor ambient contact shadow
-      const shg = ctx.createRadialGradient(0, 2, 4 * scale, 0, 2, 46 * scale);
-      shg.addColorStop(0, "rgba(0,0,0,0.48)");
-      shg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = shg;
-      ctx.beginPath(); ctx.ellipse(0, 2, 46 * scale, 13 * scale, 0, 0, Math.PI * 2); ctx.fill();
-
-      ctx.save();
-      ctx.scale(scale * 0.44, scale * 0.44);
-      stub.drawTeacher(ctx, t);
-      ctx.restore();
-
-      const label = `👨‍🏫 ${tchObj.ar || tchObj.name || "المستر"}`;
-      ctx.font = `800 ${Math.max(10, Math.round(11.5 * scale))}px Cairo, sans-serif`;
-      const tw = ctx.measureText(label).width + 20;
-      const ny = -148 * scale;
-      ctx.fillStyle = state.scolding ? "rgba(239,68,68,0.95)" : "rgba(14,165,233,0.94)";
-      ctx.shadowColor = state.scolding ? "#ef4444" : "#00f0ff";
-      ctx.shadowBlur = 12;
-      ctx.beginPath(); ctx.roundRect(-tw / 2, ny - 12, tw, 24, 12); ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = "#fff";
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(label, 0, ny);
-      if (state.bubbleText) {
-        const bt = state.bubbleText.slice(0, 56);
-        ctx.font = `700 ${Math.max(10, Math.round(11 * scale))}px Cairo, sans-serif`;
-        const bw = Math.min(280, ctx.measureText(bt).width + 24);
-        ctx.fillStyle = "rgba(8,14,32,0.94)";
-        ctx.strokeStyle = state.scolding ? "#ef4444" : "#00f0ff";
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.roundRect(-bw / 2, ny - 48, bw, 30, 12); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = state.scolding ? "#fecaca" : "#e0f2fe";
-        ctx.fillText(bt, 0, ny - 33);
-      }
-      ctx.restore();
-      return { x: sx, y: sy - 70 * scale, r: 44 * scale };
-    }
-    return { x: sx, y: sy - 60 * scale, r: 34 * scale };
-  }
-
-  // Smooth stylized friend / classmate avatar with shadow, walking bob & live speech bubble!
-  function drawStudentAvatar(ctx, sx, sy, scale, m, t) {
-    const av = m.avatar || {};
-    const skin = av.skin || "#e8b892";
-    const outfit = av.outfitColor || "#38bdf8";
-    const hair = av.hairColor || "#1f1916";
-    const bob = m.walking ? Math.abs(Math.sin(t * 10 + (m.user_id || 1))) * 5 * scale : Math.sin(t * 2.2 + (m.user_id || 1)) * 1.5 * scale;
-    const jumpOff = (m.y || 0) * 42 * scale;
-    const sitDrop = m.sitting ? 14 * scale : 0;
-
-    ctx.save();
-    ctx.translate(sx, sy);
-    // Floor shadow
-    ctx.fillStyle = "rgba(0,0,0,0.36)";
-    ctx.beginPath(); ctx.ellipse(0, 2, 24 * scale, 7 * scale, 0, 0, Math.PI * 2); ctx.fill();
-
-    ctx.translate(0, -bob - jumpOff + sitDrop);
-    // Legs
-    ctx.fillStyle = "#1e293b";
-    ctx.beginPath(); ctx.roundRect(-13 * scale, -34 * scale, 10 * scale, 34 * scale, 5 * scale); ctx.fill();
-    ctx.beginPath(); ctx.roundRect(3 * scale, -34 * scale, 10 * scale, 34 * scale, 5 * scale); ctx.fill();
-    // Jacket/hoodie body with subtle gradient
-    const bg = ctx.createLinearGradient(0, -76 * scale, 0, -32 * scale);
-    bg.addColorStop(0, outfit); bg.addColorStop(1, "#0f172a");
-    ctx.fillStyle = bg;
-    ctx.beginPath(); ctx.roundRect(-20 * scale, -76 * scale, 40 * scale, 44 * scale, 11 * scale); ctx.fill();
-    // Head
-    ctx.fillStyle = skin;
-    ctx.beginPath(); ctx.arc(0, -92 * scale, 15 * scale, 0, Math.PI * 2); ctx.fill();
-    // Hair or hijab
-    if (av.hair === "hijab") {
-      ctx.fillStyle = outfit;
-      ctx.beginPath(); ctx.arc(0, -94 * scale, 16.5 * scale, Math.PI, Math.PI * 2); ctx.fill();
-    } else {
-      ctx.fillStyle = hair;
-      ctx.beginPath(); ctx.arc(0, -96 * scale, 15.5 * scale, Math.PI, Math.PI * 2); ctx.fill();
-    }
-    // Eyes
-    ctx.fillStyle = "#0f172a";
-    ctx.beginPath(); ctx.arc(-5 * scale, -92 * scale, 1.9 * scale, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(5 * scale, -92 * scale, 1.9 * scale, 0, Math.PI * 2); ctx.fill();
-
-    // Name tag + device
-    const label = `${m.device === "pc" ? "💻" : "📱"} ${m.username || "طالب"}`;
-    ctx.font = `800 ${Math.max(9.5, Math.round(10.5 * scale))}px Cairo, sans-serif`;
-    const tw = ctx.measureText(label).width + 16;
-    const ny = -120 * scale;
-    ctx.fillStyle = "rgba(15,23,42,0.88)";
-    ctx.strokeStyle = "rgba(56,189,248,0.65)";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.roundRect(-tw / 2, ny - 10, tw, 20, 9); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#e0f2fe";
-    ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText(label, 0, ny);
-
-    // Friend live speech bubble
-    if (m.last_msg && (Date.now() / 1000 - (m.last_msg_ts || 0)) < 7) {
-      const bt = String(m.last_msg).slice(0, 42);
-      const bw = Math.min(220, ctx.measureText(bt).width + 18);
-      ctx.fillStyle = "rgba(16,185,129,0.95)";
-      ctx.beginPath(); ctx.roundRect(-bw / 2, ny - 38, bw, 22, 10); ctx.fill();
-      ctx.fillStyle = "#fff";
-      ctx.fillText(bt, 0, ny - 27);
-    }
-    ctx.restore();
-    return { x: sx, y: sy - 58 * scale, r: 30 * scale };
-  }
-
   V.openCenter = function (opts = {}) {
     const server = opts.server || {
       id: 0, name: "سنتر VOLTAGE الرئيسي", teacher_name: "أستاذ كريم",
@@ -345,188 +190,141 @@
     const myVoice = getStudentVoice(me);
     const aiHist = [];
 
+
     const wrap = document.createElement("div");
     wrap.id = "vCenterOverlay";
-    wrap.style.cssText = "position:fixed;inset:0;z-index:990;background:#050914;display:flex;flex-direction:column;overflow:hidden;font-family:Cairo,system-ui,sans-serif;direction:rtl";
+    const ic = (id, icon, label) => `<button id="${id}" type="button" class="vc-act"><i>${icon}</i><span>${label}</span></button>`;
+    const keyRows = ["C", "(", ")", "⌫", "7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-", "0", ".", "=", "+", "√", "%"];
     wrap.innerHTML = `
       <style>
-        .vc-pill{border:1px solid rgba(56,189,248,.48);border-radius:14px;padding:7px 12px;font-weight:800;font-size:12.5px;color:#fff;cursor:pointer;display:inline-flex;align-items:center;gap:5px;box-shadow:0 4px 18px rgba(0,0,0,.4);transition:transform .12s,box-shadow .18s;backdrop-filter:blur(6px)}
-        .vc-pill:active{transform:scale(.93)}
-        .vc-mc-btn{border:1px solid rgba(0,240,255,.32);border-radius:10px;background:rgba(15,23,42,.9);color:#e0f2fe;font-weight:800;font-size:14px;padding:8px 0;cursor:pointer}
-        .vc-mc-btn:active{background:rgba(0,240,255,.28)}
-        .vc-mc-op{background:rgba(14,165,233,.28);border-color:rgba(0,240,255,.55);color:#7ef9ff}
+        #vCenterOverlay{position:fixed;inset:0;z-index:990;background:#14171c;display:flex;flex-direction:column;overflow:hidden;font-family:Cairo,system-ui,sans-serif;direction:rtl;color:#fff;user-select:none;-webkit-user-select:none}
+        #vCenterOverlay button{font-family:inherit;cursor:pointer;border:0;color:#fff;-webkit-tap-highlight-color:transparent;transition:transform .18s cubic-bezier(.3,1.6,.5,1),background .2s,box-shadow .2s}
+        #vCenterOverlay button:active{transform:scale(.9)}
+        #vCenterOverlay button:focus-visible{outline:3px solid #ffd166;outline-offset:2px}
+        .vc-head{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top,0px)) 12px 8px;background:#1b222c}
+        .vc-title{flex:1;min-width:0;line-height:1.35}.vc-title b,.vc-title small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vc-title small{color:#aab6c4;font-size:11.5px}
+        .vc-chip{background:#2b3542;border-radius:99px;padding:5px 11px;font-size:12px;font-weight:800;white-space:nowrap}
+        .vc-pill{border-radius:99px;padding:9px 15px;font-weight:800;font-size:13px;background:#2b3542;white-space:nowrap}
+        .vc-pill.red{background:#d64545}.vc-pill.go{background:#159a6c}.vc-pill.blue{background:#1c7ed6}.vc-pill.on{background:#f08c00}
+        .vc-stage{position:relative;flex:1;overflow:hidden;direction:ltr}
+        .vc-stage canvas{width:100%;height:100%;display:block;touch-action:none}
+        #vcLabels{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+        .vc-tag{position:absolute;left:0;top:0;text-align:center;direction:rtl;width:max-content;max-width:230px}
+        .vc-tag b{display:inline-block;background:rgba(20,26,34,.82);border-radius:99px;padding:2px 11px;font-size:11.5px}
+        .vc-tag.teacher b{background:#1c7ed6}.vc-tag.angry b{background:#d64545}
+        .vc-tag p{margin:0 0 4px;background:#fff;color:#17202b;border-radius:14px;padding:6px 11px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+        #vcJoy{position:absolute;left:14px;bottom:calc(18px + env(safe-area-inset-bottom,0px));width:112px;height:112px;border-radius:50%;background:rgba(20,26,34,.45);border:2px solid rgba(255,255,255,.55);display:flex;align-items:center;justify-content:center;touch-action:none;z-index:7}
+        #vcKnob{width:48px;height:48px;border-radius:50%;background:#fff;box-shadow:0 5px 16px rgba(0,0,0,.4);pointer-events:none}
+        .vc-dock{position:absolute;right:10px;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:repeat(2,62px);gap:9px;z-index:7;direction:rtl}
+        #vCenterOverlay .vc-act{width:62px;height:62px;border-radius:50%;background:rgba(27,34,44,.86);box-shadow:0 6px 18px rgba(0,0,0,.35);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
+        #vCenterOverlay .vc-act i{font-style:normal;font-size:22px}.vc-act span{font-size:10px;font-weight:800}
+        #vCenterOverlay .vc-act.on{background:#f08c00}
+        .vc-sheet{position:absolute;top:10px;left:50%;transform:translate(-50%,-10px);width:min(360px,calc(100% - 20px));background:rgba(27,34,44,.96);border-radius:22px;padding:12px;z-index:11;direction:rtl;opacity:0;visibility:hidden;transition:.22s}
+        .vc-sheet.on{opacity:1;visibility:visible;transform:translate(-50%,0)}
+        .vc-row{display:flex;gap:7px;align-items:center;margin-top:8px}.vc-row strong{flex:1}
+        .vc-row input{flex:1;min-width:0;background:#11161d;border:1px solid #3b4757;border-radius:99px;padding:10px 14px;color:#fff;font-family:inherit;font-size:13px;user-select:text;-webkit-user-select:text}
+        #vcTchMsgs{max-height:150px;overflow-y:auto;display:grid;gap:6px;font-size:12.5px;user-select:text}
+        #vcDisp{direction:ltr;text-align:left;background:#11161d;border-radius:14px;padding:10px 14px;font-size:21px;font-weight:800;overflow-x:auto;white-space:nowrap;margin:8px 0}
+        .vc-keys{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;direction:ltr}
+        #vCenterOverlay .vc-keys button{background:#2b3542;border-radius:99px;padding:9px 0;font-size:16px;font-weight:800}
+        #vCenterOverlay .vc-keys button[data-k="="]{background:#159a6c}
+        @media (max-width:480px){.vc-dock{grid-template-columns:repeat(2,52px)!important;gap:7px!important}#vCenterOverlay .vc-act{width:52px;height:52px}#vCenterOverlay .vc-act i{font-size:18px}.vc-act span{font-size:9px}#vcJoy{transform:scale(.88);transform-origin:left bottom}}
+        #vcToast{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:min(92%,420px);background:rgba(20,26,34,.92);border-radius:99px;padding:9px 18px;font-size:13px;font-weight:800;text-align:center;direction:rtl;z-index:8;pointer-events:none;opacity:0;transition:opacity .25s}
+        #vcToast.on{opacity:1}
+        #vcLoader{position:absolute;inset:0;z-index:20;background:linear-gradient(rgba(16,22,30,.72),rgba(16,22,30,.95)),url(/static/art/voltage_center_hero.jpg) center/cover;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:10px;padding:28px 20px calc(36px + env(safe-area-inset-bottom,0px));text-align:center;direction:rtl}
+        #vcLoader h2{margin:0;font-size:24px}
+        .vc-bar{width:min(100%,300px);height:8px;border-radius:99px;background:rgba(255,255,255,.18);overflow:hidden}.vc-bar i{display:block;height:100%;width:15%;background:#22c1e8;transition:width .25s}
+        #vcLoader .vc-pill{display:none;font-size:15px;padding:13px 28px;justify-content:center;min-width:240px}
       </style>
-      <!-- Neon Top HUD -->
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:linear-gradient(90deg,rgba(6,11,26,.96),rgba(13,27,58,.92));border-bottom:1.5px solid rgba(0,240,255,.4);box-shadow:0 4px 24px rgba(0,240,255,.15);z-index:5;flex-wrap:wrap">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <button id="vcExit" class="vc-pill" style="background:linear-gradient(135deg,#ef4444,#b91c1c);border-color:#fca5a5">✕ ${L("خروج", "Exit")}</button>
-          <strong style="color:#7ef9ff;font-size:14px;text-shadow:0 0 12px rgba(0,240,255,.55)">⚡ ${esc(server.name)}</strong>
-          <span style="color:#cbd5e1;font-size:12px">${esc(matchedTeacher.ar || server.teacher_name)} • ${esc(server.subject)} • <b style="color:#fde047">${esc(server.code)}</b></span>
-          <span id="vcCount" style="background:rgba(0,240,255,.16);color:#7ef9ff;border:1px solid rgba(0,240,255,.45);border-radius:99px;padding:2px 10px;font-size:11.5px;font-weight:800">1/${server.max_students || 25}</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <span id="vcStrikes" style="color:#fbbf24;font-size:12px;font-weight:900"></span>
-          <button id="vcFullBtn" class="vc-pill" title="${L("تكبير بالعرض", "Fullscreen Landscape")}" style="background:linear-gradient(135deg,#7c3aed,#4c1d95);border-color:#c4b5fd">⛶ ${L("بالعرض", "Landscape")}</button>
-        </div>
+      <div class="vc-head">
+        <button id="vcExit" type="button" class="vc-pill red">${L("خروج", "Exit")}</button>
+        <div class="vc-title"><b>${esc(server.name)}</b><small>${esc(matchedTeacher.ar || server.teacher_name)}، ${esc(server.subject)}، كود ${esc(server.code)}</small></div>
+        <span id="vcStrikes" class="vc-chip" style="display:none"></span>
+        <span class="vc-chip">👥 <span id="vcCount">1/${Number(server.max_students) || 25}</span></span>
+        <button id="vcFull" type="button" class="vc-pill" aria-label="${L("ملء الشاشة", "Fullscreen")}">⛶</button>
       </div>
-
-      <div style="position:relative;flex:1;overflow:hidden">
-        <canvas id="vcCanvas" style="width:100%;height:100%;display:block;touch-action:none"></canvas>
-
-        <!-- Basic-School-style Neon Loading Bar -->
-        <div id="vcLoader" style="position:absolute;inset:0;z-index:20;background:radial-gradient(circle at center,#0f2245,#050914);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:20px">
-          <div style="font-size:40px;filter:drop-shadow(0 0 20px #00f0ff)">⚡🏫</div>
-          <div style="color:#7ef9ff;font-size:21px;font-weight:900">${L("جاري تجهيز سنتر VOLTAGE...", "Preparing VOLTAGE Center...")}</div>
-          <div style="color:#cbd5e1;font-size:13px">${L("تجهيز القاعة، المستر، وصوت edge السريع...", "Loading room, teacher & fast edge audio...")}</div>
-          <div style="width:min(82%,320px);height:11px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden;border:1px solid rgba(0,240,255,.4)">
-            <i id="vcLoadBar" style="display:block;height:100%;width:15%;background:linear-gradient(90deg,#00f0ff,#38f59a,#fde047);transition:width .25s"></i>
-          </div>
-          <strong id="vcLoadPct" style="color:#7ef9ff;font-size:22px">15%</strong>
-          <button id="vcStartLessonBtn" class="vc-pill" style="display:none;margin-top:8px;padding:12px 26px;font-size:16px;background:linear-gradient(135deg,#10b981,#059669);border-color:#6ee7b7;box-shadow:0 0 28px rgba(16,185,129,.55)">⚡ ${L("ادخل الحصة وابدأ الشرح", "Enter Class & Start Lesson")}</button>
+      <div class="vc-stage">
+        <canvas id="vcCanvas"></canvas>
+        <div id="vcLabels"></div>
+        <div id="vcJoy"><div id="vcKnob"></div></div>
+        <div class="vc-dock">
+          ${ic("vcHand", "✋", L("ارفع إيدك", "Raise"))}${ic("vcSit", "🪑", L("اقعد", "Sit"))}
+          ${ic("vcChatBtn", "💬", L("كلام", "Chat"))}${ic("vcJump", "⬆️", L("نط", "Jump"))}
+          ${ic("vcDoor", "🚪", L("الباب", "Door"))}${ic("vcView", "🎥", L("الكاميرا", "Camera"))}
+          ${ic("vcRepeat", "🔁", L("عيد", "Repeat"))}${ic("vcCalcBtn", "🧮", L("الآلة", "Calc"))}
         </div>
-
-        <!-- Teacher Reaction Banner -->
-        <div id="vcTeacherToast" style="position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(6,12,28,.94);color:#fef08a;border:1.5px solid #00f0ff;border-radius:14px;padding:9px 18px;font-weight:800;font-size:13.5px;display:none;z-index:8;max-width:92%;text-align:center;box-shadow:0 0 28px rgba(0,240,255,.35)"></div>
-
-        <!-- Compact Floating Mini VOLTAGE Calculator -->
-        <div id="vcMiniCalc" style="display:none;position:absolute;top:64px;left:14px;width:214px;background:linear-gradient(155deg,rgba(7,15,34,.96),rgba(15,28,58,.96));border:1.5px solid #00f0ff;border-radius:18px;padding:10px;z-index:10;box-shadow:0 0 30px rgba(0,240,255,.32)">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <strong style="color:#7ef9ff;font-size:12px">⚡ VOLTAGE Mini</strong>
-            <button id="vcMcClose" style="border:none;background:rgba(255,255,255,.1);color:#fff;border-radius:8px;width:24px;height:24px;cursor:pointer;font-weight:900">✕</button>
-          </div>
-          <input id="vcMcDisp" readonly value="0" style="width:100%;box-sizing:border-box;border:1px solid rgba(0,240,255,.45);border-radius:10px;padding:7px 9px;background:#040a18;color:#7ef9ff;font-size:18px;font-weight:900;text-align:left;direction:ltr;margin-bottom:7px;font-family:monospace">
-          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px">
-            <button class="vc-mc-btn vc-mc-op" data-mc="C">C</button>
-            <button class="vc-mc-btn vc-mc-op" data-mc="√">√</button>
-            <button class="vc-mc-btn vc-mc-op" data-mc="%">%</button>
-            <button class="vc-mc-btn vc-mc-op" data-mc="/">÷</button>
-            <button class="vc-mc-btn" data-mc="7">7</button>
-            <button class="vc-mc-btn" data-mc="8">8</button>
-            <button class="vc-mc-btn" data-mc="9">9</button>
-            <button class="vc-mc-btn vc-mc-op" data-mc="*">×</button>
-            <button class="vc-mc-btn" data-mc="4">4</button>
-            <button class="vc-mc-btn" data-mc="5">5</button>
-            <button class="vc-mc-btn" data-mc="6">6</button>
-            <button class="vc-mc-btn vc-mc-op" data-mc="-">−</button>
-            <button class="vc-mc-btn" data-mc="1">1</button>
-            <button class="vc-mc-btn" data-mc="2">2</button>
-            <button class="vc-mc-btn" data-mc="3">3</button>
-            <button class="vc-mc-btn vc-mc-op" data-mc="+">+</button>
-            <button class="vc-mc-btn" data-mc="0" style="grid-column:span 2">0</button>
-            <button class="vc-mc-btn" data-mc=".">.</button>
-            <button class="vc-mc-btn" data-mc="=" style="background:linear-gradient(135deg,#00f0ff,#0284c7);color:#041022">=</button>
-          </div>
+        <div id="vcToast" role="status"></div>
+        <div id="vcCalc" class="vc-sheet">
+          <div class="vc-row" style="margin:0"><strong>${L("الآلة الحاسبة", "Calculator")}</strong><button id="vcCalcClose" type="button" class="vc-pill">✕</button></div>
+          <div id="vcDisp">0</div>
+          <div class="vc-keys">${keyRows.map(k => `<button type="button" data-k="${k}">${k === "*" ? "×" : k === "/" ? "÷" : k}</button>`).join("")}</div>
         </div>
-
-        <!-- Interactive Teacher EDU AI Voice Panel (opens when you tap the Teacher!) -->
-        <div id="vcTeacherChat" style="display:none;position:absolute;top:64px;right:14px;width:min(330px,88vw);background:linear-gradient(155deg,rgba(7,15,34,.97),rgba(16,32,68,.96));border:2px solid #00f0ff;border-radius:20px;padding:12px;z-index:11;box-shadow:0 0 36px rgba(0,240,255,.38)">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px">
-            <strong id="vcTchTitle" style="color:#7ef9ff;font-size:14px">👨‍🏫 ${esc(matchedTeacher.ar || server.teacher_name)} — مباشر</strong>
-            <button id="vcTchClose" style="border:none;background:rgba(255,255,255,.12);color:#fff;border-radius:8px;width:26px;height:26px;cursor:pointer;font-weight:900">✕</button>
-          </div>
-          <div id="vcTchMsgs" style="max-height:170px;overflow-y:auto;display:grid;gap:6px;margin-bottom:9px;font-size:12.5px"></div>
-          <div style="display:flex;gap:6px;align-items:center">
-            <button id="vcTchMic" class="vc-pill" style="background:linear-gradient(135deg,#10b981,#047857);border-color:#6ee7b7;padding:7px 11px">🎙️</button>
-            <input id="vcTchIn" placeholder="${L("اسأل المستر بصوتك أو اكتب...", "Speak or ask teacher...")}" style="flex:1;min-width:60px;background:rgba(4,10,24,.9);border:1px solid rgba(0,240,255,.45);border-radius:10px;padding:7px 9px;color:#fff;outline:none;font-family:Cairo,sans-serif;font-size:12.5px">
-            <button id="vcTchSend" class="vc-pill" style="background:linear-gradient(135deg,#0ea5e9,#0369a1);padding:7px 11px">➤</button>
-          </div>
+        <div id="vcTeacher" class="vc-sheet">
+          <div class="vc-row" style="margin:0 0 8px"><strong>اسأل ${esc(matchedTeacher.ar || server.teacher_name)}</strong><button id="vcTchClose" type="button" class="vc-pill">✕</button></div>
+          <div id="vcTchMsgs"></div>
+          <div class="vc-row"><button id="vcTchMic" type="button" class="vc-pill go">🎙️</button><input id="vcTchIn" placeholder="${L("اكتب سؤالك…", "Type your question…")}"><button id="vcTchSend" type="button" class="vc-pill blue">${L("ابعت", "Send")}</button></div>
         </div>
-
-        <!-- Bottom Friend Chat Bar (appears when you tap a friend!) -->
-        <div id="vcTalkBar" style="display:flex;position:absolute;bottom:18px;left:50%;transform:translateX(-50%);flex-direction:column;gap:5px;background:rgba(6,12,28,.92);border:1.5px solid #00f0ff;border-radius:16px;padding:7px 10px;z-index:9;width:min(380px,60vw);box-shadow:0 0 26px rgba(0,240,255,.28)">
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#7ef9ff">
-            <span id="vcTalkTarget">📢 ${L("اتكلم في الحصة (نادي على المستر أو صاحبك)", "Speak out loud in class")}</span>
-            <div style="display:flex;gap:6px;align-items:center">
-              <button id="vcKickTarget" style="display:none;border:none;background:#ef4444;color:#fff;border-radius:8px;padding:2px 7px;font-size:10.5px;font-weight:800;cursor:pointer">طرد</button>
-              <button id="vcTalkClose" style="border:none;background:rgba(255,255,255,.12);color:#fff;border-radius:6px;padding:1px 6px;font-size:11px;cursor:pointer">✕</button>
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px">
-            <button id="vcMicBtn" class="vc-pill" title="${L("اتكلم بالمايك", "Speak with mic")}" style="background:linear-gradient(135deg,#10b981,#047857);border-color:#6ee7b7;padding:6px 10px">🎙️</button>
-            <input id="vcChatIn" placeholder="${L("نادي على المستر أو اتكلم في الحصة...", "Call teacher or shout in class...")}" style="flex:1;min-width:60px;background:transparent;border:none;outline:none;color:#fff;font-family:Cairo,sans-serif;font-size:13px">
-            <button id="vcChatSend" class="vc-pill" style="background:linear-gradient(135deg,#0ea5e9,#0369a1);padding:6px 11px">➤</button>
-          </div>
+        <div id="vcTalk" class="vc-sheet">
+          <div class="vc-row" style="margin:0"><strong id="vcTalkTarget"></strong><button id="vcKick" type="button" class="vc-pill red" style="display:none">طرد</button><button id="vcTalkClose" type="button" class="vc-pill">✕</button></div>
+          <div class="vc-row"><button id="vcMic" type="button" class="vc-pill go">🎙️</button><input id="vcChatIn" placeholder="${L("اكتب رسالتك…", "Type a message…")}"><button id="vcChatSend" type="button" class="vc-pill blue">${L("ابعت", "Send")}</button></div>
         </div>
-
-        <!-- Mobile Neon Analog Joystick -->
-        <div id="vcJoyWrap" style="position:absolute;bottom:18px;right:16px;width:108px;height:108px;border-radius:50%;background:radial-gradient(circle,rgba(0,240,255,.12),rgba(8,14,32,.72));border:2px solid rgba(0,240,255,.65);box-shadow:0 0 22px rgba(0,240,255,.28);touch-action:none;z-index:7;display:flex;align-items:center;justify-content:center">
-          <div id="vcJoyKnob" style="width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#e0f2fe,#00f0ff,#0284c7);box-shadow:0 0 18px rgba(0,240,255,.75)"></div>
+        <div id="vcLoader">
+          <h2>${L("سنتر VOLTAGE", "VOLTAGE Center")}</h2>
+          <div>${L("بنجهز القاعة والمستر…", "Preparing the room and teacher…")}</div>
+          <div class="vc-bar"><i id="vcLoadBar"></i></div><b id="vcLoadPct">15%</b>
+          <button id="vcStartLessonBtn" type="button" class="vc-pill go">${L("ادخل الحصة على طول", "Go straight to class")}</button>
+          <button id="vcWalkBtn" type="button" class="vc-pill">${L("اتمشى من الاستقبال", "Start at reception")}</button>
         </div>
-
-        <!-- Sleek Action Pills -->
-        <div style="position:absolute;bottom:18px;left:14px;display:grid;grid-template-columns:repeat(2,auto);gap:7px;z-index:7">
-          <button id="vcJump" class="vc-pill" style="background:linear-gradient(135deg,#0ea5e9,#0369a1);border-color:#7dd3fc">⬆️ ${L("نط", "Jump")}</button>
-          <button id="vcSit" class="vc-pill" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9);border-color:#c4b5fd">🪑 ${L("اقعد", "Sit")}</button>
-          <button id="vcCalcBtn" class="vc-pill" style="background:linear-gradient(135deg,#f59e0b,#b45309);border-color:#fde68a">🧮 ${L("الآلة", "Calc")}</button>
-          <button id="vcDoorBtn" class="vc-pill" style="background:linear-gradient(135deg,#10b981,#047857);border-color:#6ee7b7">🚪 ${L("الباب", "Door")}</button>
-        </div>
-      </div>
-    `;
+      </div>`;
     document.body.appendChild(wrap);
 
-    const cv = wrap.querySelector("#vcCanvas");
-    const ctx = cv.getContext("2d");
-    const toastEl = wrap.querySelector("#vcTeacherToast");
-    let destroyed = false, raf = 0, syncTimer = 0;
+    const $ = s => wrap.querySelector(s);
+    const cv = $("#vcCanvas"), stage = $(".vc-stage"), labels = $("#vcLabels"), toastEl = $("#vcToast"), walkBtn = $("#vcWalkBtn");
+    let R = null;
+    try { R = VGL.create(cv); } catch (e) { console.error(e); }
+    if (!R) { wrap.remove(); alert(L("الجهاز أو المتصفح ده مش بيدعم 3D (WebGL).", "This device doesn't support WebGL.")); return; }
+    const tex = VWorld.build(R);
+    let destroyed = false, raf = 0, syncTimer = 0, toastTimer = 0, syncing = false;
 
-    // Player starts right outside the entrance door
-    const player = {
-      x: 0, z: 6.1, yaw: Math.PI, y: 0, vy: 0,
-      jumping: false, sitting: false, walking: false,
-      entered: false, strikes: 0, walkPhase: 0,
-      lastScoldTs: 0, lastBumpTs: 0, lastMoveCommentTs: 0,
-      movingWhileExplainMs: 0,
-    };
-    let lessonIdx = 0;
-    let boardText = server.board_text || `${server.name}\n• ${script[0]}`;
-    let doorOpen = 0, remoteMembers = [], clickableHits = [], lastSpokenSay = "";
-    const spokenSeen = {};
-    const smoothPos = {}; // smooth interpolation map for friends!
+    const player = { x: 0, z: 7.3, yaw: Math.PI, pitch: -.06, y: 0, vy: 0, jumping: false, sitting: false, walking: false, entered: false, strikes: 0, handUntil: 0, lastScoldTs: 0, lastMoveCommentTs: 0, movingWhileExplainMs: 0 };
+    let lessonIdx = 0, boardText = server.board_text || `${server.name}\n• ${script[0]}`;
+    let shownBoard = null, boardStart = 0, boardPaint = 0, boardDone = false;
+    let doorOpen = 0, doorTarget = 0, view = 0, remoteMembers = [], clickable = [], lastSpokenSay = "", activeFriend = null;
+    const spokenSeen = {}, smooth = {}, sayUntil = {};
+    const lookOf = a => { a = a || {}; return { skin: a.skin, hair: a.hairColor, style: a.hair === "hijab" ? "hijab" : "short", hijab: a.outfitColor, female: a.hair === "hijab", shirt: a.outfitColor, pants: a.pantsColor, glasses: a.glasses ? "#222222" : 0, build: .92 }; };
+    // background classmates only in the solo demo, so they are never mistaken for real players
+    const npcs = isOnline ? [] : [[-3.7, -1.33, "#7b4ea3", "hijab"], [-.4, -1.33, "#2e7d4f"], [3.7, -1.33, "#c0662b"], [-2.9, .62, "#1f5f8b"], [3.0, .62, "#8f3b32", "hijab"], [.4, 2.57, "#555f6d"]]
+      .map(([x, z, c, s], i) => ({ x, z, seed: i * 1.7, look: { skin: i % 2 ? "#d8a97f" : "#efc7a1", style: s || "short", hijab: c, shirt: c, female: !!s, build: .86 } }));
 
     const lessonTopic = (server.name && !/رئيسي|main/i.test(server.name)) ? `${server.subject} — درس: ${server.name}` : server.subject;
-    const friendWarnTs = {};
-    const tState = {
-      x: 0, z: -4.2,
-      talking: false, turning: false, scolding: false, scoldUntil: 0,
-      bubbleText: "", bubbleUntil: 0, writeUntil: 0,
-      nextExplainTs: Date.now() + 3000,
-      explainingBusy: false,
-      focusedOnUser: false, // true when student tapped teacher to talk!
-    };
+    const tState = { x: -.3, z: -3.9, yaw: 0, talking: false, talkDeadline: 0, turning: false, scolding: false, scoldUntil: 0, bubbleText: "", bubbleUntil: 0, writeUntil: 0, nextExplainTs: Date.now() + 3000, explainingBusy: false, focusedOnUser: false };
 
     function teacherSay(msg, addStrike = false, force = false) {
       const now = Date.now();
-      if (!force && now - player.lastScoldTs < 2800 && !addStrike) return;
+      if (destroyed || (!force && now - player.lastScoldTs < 2800)) return;
       player.lastScoldTs = now;
-      tState.turning = false; // ALWAYS face students while explaining/reacting!
-      tState.bubbleText = msg;
-      tState.bubbleUntil = now + 5200;
+      tState.turning = false;
+      tState.bubbleText = msg.length > 90 ? msg.slice(0, 88) + "…" : msg;
+      tState.bubbleUntil = now + 6000;
       tState.scolding = addStrike;
       tState.scoldUntil = addStrike ? now + 2600 : 0;
-      toastEl.textContent = `👨‍🏫 ${matchedTeacher.ar || server.teacher_name}: "${msg}"`;
-      toastEl.style.display = "block";
-      setTimeout(() => { if (!destroyed && toastEl.textContent.includes(msg)) toastEl.style.display = "none"; }, 5300);
+      tState.talking = true; tState.talkDeadline = now + 4000 + msg.length * 110;
       speakCenter(msg, teacherVoice, on => { tState.talking = on; }, true);
       if (addStrike) {
         player.strikes++;
-        const st = wrap.querySelector("#vcStrikes");
-        if (st) st.textContent = `⚠️ ${player.strikes}/3`;
-        if (player.strikes >= 3) {
-          setTimeout(() => {
-            if (destroyed) return;
-            alert(L("المستر طردك برا الحصة بسبب الشغب المتكرر!", "Teacher kicked you out for repeated disruption!"));
-            cleanup();
-          }, 1800);
-        }
+        const st = $("#vcStrikes"); st.style.display = ""; st.textContent = `⚠️ ${player.strikes}/3`;
+        if (player.strikes >= 3) setTimeout(() => {
+          if (destroyed) return;
+          alert(L("المستر طلعك برا الحصة بسبب الشغب المتكرر!", "The teacher removed you for repeated disruption!"));
+          cleanup();
+        }, 1800);
       }
     }
 
     function liveStudentStateText() {
-      if (player.jumping) return "الطالب بينط في الفصل";
-      if (player.walking && !player.sitting) return "الطالب واقف وبيلف في الفصل";
-      if (wrap.querySelector("#vcMiniCalc").style.display === "block") return "الطالب فاتح الآلة الحاسبة";
+      if (player.handUntil > Date.now()) return "الطالب رافع إيده";
       if (player.sitting) return "الطالب قاعد في مكانه ومركز";
-      if (!player.entered) return "الطالب لسه بره باب السنتر";
+      if (!player.entered) return "الطالب لسه في الاستقبال";
       return "الطالب واقف في الفصل";
     }
 
@@ -535,19 +333,17 @@
       tState.explainingBusy = true;
       const sl = lessonSlides[lessonIdx % lessonSlides.length];
       lessonIdx++;
-      // Teacher turns to the board to write the clean Basic-School heading & bullets!
       tState.turning = true;
-      tState.writeUntil = Date.now() + 1800;
-      boardText = [`⚡ ${sl.heading}`, ...sl.bullets].join("\n");
-      // Pre-warm next slide audio in the background so transitions are instant!
-      const nextSl = lessonSlides[lessonIdx % lessonSlides.length];
-      if (nextSl) fetchTtsUrl(nextSl.speak, teacherVoice).catch(() => {});
+      tState.writeUntil = Date.now() + 2200;
+      boardText = [sl.heading, ...sl.bullets].join("\n");
+      const next = lessonSlides[lessonIdx % lessonSlides.length];
+      if (next) fetchTtsUrl(next.speak, teacherVoice).catch(() => {});
       tState.nextExplainTs = Date.now() + 11500;
       setTimeout(() => {
         tState.explainingBusy = false;
         if (tState.focusedOnUser || destroyed) return;
         teacherSay(sl.speak, false, true);
-      }, 1200);
+      }, 2300);
     }
 
     // Teacher hears what student said and replies intelligently!
@@ -585,7 +381,7 @@
       appendTchLine(me.username, clean, false);
       aiHist.push({ role: "user", text: `أنت ${matchedTeacher.ar || server.teacher_name} (${matchedTeacher.dAr || "مدرس مصري ودود"}) بتشرح ${server.subject} في سنتر تعليمي. حالة الطالب ${me.username} الآن: ${liveStudentStateText()}. الطالب قالك: "${clean}". رد عليه بالعامية المصرية في جملة أو جملتين قصار من غير نجوم أو ماركداون.` });
       try {
-        const r = await fetch("/api/chat", {
+        const r = await fetch(V.net("/api/chat"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ mode: "edu", messages: aiHist.slice(-8) }),
@@ -621,7 +417,7 @@
       if (pct) pct.textContent = "35%";
 
       try {
-        const expPromise = fetch("/api/explain", {
+        const expPromise = fetch(V.net("/api/explain"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ subject: SUBJ_ID_MAP[server.subject] || "arabic", lesson: lessonTopic }),
@@ -656,604 +452,420 @@
       ]);
       if (bar) bar.style.width = "100%";
       if (pct) pct.textContent = "100%";
-      if (startBtn) {
+      if (startBtn && !destroyed) {
         startBtn.style.display = "inline-flex";
-        startBtn.onclick = () => {
-          unlockAudio();
-          const loader = wrap.querySelector("#vcLoader");
-          if (loader) loader.style.display = "none";
-          // Place student INSIDE the room facing the smartboard & teacher right away!
-          player.x = 0; player.z = 2.8; player.yaw = Math.PI; player.entered = true; doorOpen = 1;
-          lessonIdx = 0;
-          explainNextPoint(); // Immediately writes slide 1 on board & speaks in teacher's unique voice!
-        };
+        walkBtn.style.display = "inline-flex";
+        startBtn.onclick = () => enter(true);
+        walkBtn.onclick = () => enter(false);
       }
     })();
 
+
     function resize() {
-      const r = cv.parentElement.getBoundingClientRect();
-      cv.width = Math.max(320, Math.floor(r.width));
-      cv.height = Math.max(240, Math.floor(r.height));
+      const r = stage.getBoundingClientRect(), d = Math.min(window.devicePixelRatio || 1, 1.6);
+      cv.width = Math.max(2, Math.round(r.width * d)); cv.height = Math.max(2, Math.round(r.height * d));
     }
     resize();
     window.addEventListener("resize", resize);
 
+    function enter(inside) {
+      unlockAudio();
+      $("#vcLoader").style.display = "none";
+      lessonIdx = 0;
+      if (inside) {
+        player.x = 1.65; player.z = 3.2; player.yaw = Math.PI + .22; player.entered = true;
+        explainNextPoint();
+      } else {
+        player.x = .8; player.z = 7.5; player.yaw = Math.PI + .5;
+        toast(L("اتمشى في الاستقبال، وافتح الباب لما تحب تدخل الحصة.", "Look around, then open the door to join the class."));
+      }
+    }
+    function toast(msg, ms = 4200) {
+      toastEl.textContent = msg; toastEl.classList.add("on");
+      clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove("on"), ms);
+    }
+
     const keys = {};
     const joy = { x: 0, y: 0, active: false };
-    let dragging = false, lastDragX = 0;
+    let drag = null;
+    const typing = e => /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
     const onKeyDown = e => {
-      if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
-      const k = e.key.toLowerCase();
-      keys[k] = true;
-      if (k === " ") { e.preventDefault(); doJump(); }
-      if (k === "f") doSitToggle();
-      if (k === "c") toggleMiniCalc();
+      if (typing(e)) return;
+      keys[e.code] = true;   // e.code works with the Arabic keyboard layout too
+      if (e.code === "Space") { e.preventDefault(); if (!e.repeat) doJump(); }
+      if (e.code === "KeyF") doSitToggle();
+      if (e.code === "KeyC") toggleCalc();
+      if (e.code === "KeyV") cycleView();
     };
-    const onKeyUp = e => { keys[e.key.toLowerCase()] = false; };
+    const onKeyUp = e => { keys[e.code] = false; };
+    const onMove = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      player.yaw -= (e.clientX - drag.x) * .0058;
+      player.pitch = Math.max(-.7, Math.min(.6, player.pitch - (e.clientY - drag.y) * .004));
+      drag.moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y);
+      drag.x = e.clientX; drag.y = e.clientY;
+    };
+    const onUp = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (drag.moved < 10) {
+        const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+        const hit = clickable.find(h => Math.hypot(px - h.x, py - h.y) <= h.r);
+        if (hit) hit.fn();
+      }
+      drag = null;
+    };
+    cv.addEventListener("pointerdown", e => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 }; });
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
 
-    cv.addEventListener("pointerdown", e => {
-      const rect = cv.getBoundingClientRect();
-      const px = e.clientX - rect.left, py = e.clientY - rect.top;
-      for (const h of clickableHits) {
-        if (Math.hypot(px - h.x, py - h.y) <= h.r) { onMemberClick(h.member); return; }
-      }
-      dragging = true; lastDragX = e.clientX;
-    });
-    window.addEventListener("pointermove", e => {
-      if (!dragging) return;
-      player.yaw += (e.clientX - lastDragX) * 0.0055;
-      lastDragX = e.clientX;
-    });
-    window.addEventListener("pointerup", () => { dragging = false; });
-
-    const jWrap = wrap.querySelector("#vcJoyWrap"), jKnob = wrap.querySelector("#vcJoyKnob");
-    function setJoy(cx, cy) {
+    const jWrap = $("#vcJoy"), jKnob = $("#vcKnob");
+    const setJoy = e => {
       const r = jWrap.getBoundingClientRect();
-      let dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
-      const dist = Math.hypot(dx, dy), max = 36;
-      if (dist > max) { dx = dx / dist * max; dy = dy / dist * max; }
-      joy.x = dx / max; joy.y = dy / max;
-      jKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-    }
-    jWrap.addEventListener("pointerdown", e => { e.stopPropagation(); joy.active = true; jWrap.setPointerCapture(e.pointerId); setJoy(e.clientX, e.clientY); });
-    jWrap.addEventListener("pointermove", e => { if (joy.active) setJoy(e.clientX, e.clientY); });
-    const endJoy = () => { joy.active = false; joy.x = 0; joy.y = 0; jKnob.style.transform = ""; };
-    jWrap.addEventListener("pointerup", endJoy);
-    jWrap.addEventListener("pointercancel", endJoy);
+      let dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;
+      const d = Math.hypot(dx, dy), max = 38;
+      if (d > max) { dx *= max / d; dy *= max / d; }
+      joy.x = dx / max; joy.y = dy / max; jKnob.style.transform = `translate(${dx}px,${dy}px)`;
+    };
+    jWrap.addEventListener("pointerdown", e => { joy.active = true; jWrap.setPointerCapture(e.pointerId); setJoy(e); });
+    jWrap.addEventListener("pointermove", e => { if (joy.active) setJoy(e); });
+    const endJoy = () => { joy.active = false; joy.x = joy.y = 0; jKnob.style.transform = ""; };
+    jWrap.addEventListener("pointerup", endJoy); jWrap.addEventListener("pointercancel", endJoy);
 
+    const mark = (id, on) => $(id).classList.toggle("on", !!on);
+    function standUp() { if (player.sitting) { player.sitting = false; player.z += .42; mark("#vcSit", false); } }
     function doJump() {
-      if (player.sitting) player.sitting = false;
-      if (player.y <= 0.01) {
-        player.vy = 5.4; player.jumping = true;
-        if (player.entered) teacherSay(L("متنطش يا حبيبي انت في درس مش في ملاهي!", "Stop jumping! You're in class!"), true, true);
+      standUp();
+      if (player.y <= .01) {
+        player.vy = 3.6; player.jumping = true;
+        if (player.entered && player.z < ROOM.doorZ) teacherSay(L("متنطش يا حبيبي انت في درس مش في ملاهي!", "Stop jumping! You're in class!"), true, true);
       }
     }
     function doSitToggle() {
-      if (player.sitting) {
-        player.sitting = false;
-        if (player.entered) teacherSay(`قمت ليه يا ${me.username}؟ خليك قاعد ركّز!`, false);
-        return;
-      }
-      let nearest = null, best = 2.2;
-      for (const d of DESKS) {
-        const dist = Math.hypot(player.x - d.x, player.z - d.seatZ);
-        if (dist < best) { best = dist; nearest = d; }
-      }
-      if (nearest) {
-        player.x = nearest.x; player.z = nearest.seatZ; player.yaw = Math.PI;
-        player.sitting = true; player.movingWhileExplainMs = 0;
-        teacherSay(`كده ممتاز يا ${me.username}، ركّز بقى معايا في الشرح!`, false);
-      } else {
-        V.toast && V.toast(L("قرّب من أي ديسك عشان تقعد عليه.", "Move closer to a desk to sit."));
-      }
+      if (player.sitting) { standUp(); if (player.entered) teacherSay(`قمت ليه يا ${me.username}؟ خليك قاعد وركّز.`, false); return; }
+      const taken = x => remoteMembers.some(m => m.user_id !== me.id && m.sitting && Math.hypot(m.x - x.x, m.z - x.z) < .35)
+        || npcs.some(n => Math.hypot(n.x - x.x, n.z - x.z) < .35);
+      let best = null, dist = 2.2;
+      DESKS.forEach(d => [-.4, .4].forEach(sx => {
+        const s = { x: d.x + sx, z: d.seatZ }, q = Math.hypot(player.x - s.x, player.z - s.z);
+        if (q < dist && !taken(s)) { dist = q; best = s; }
+      }));
+      if (!best) { toast(L("قرّب من كرسي فاضي علشان تقعد.", "Move closer to a free chair.")); return; }
+      player.x = best.x; player.z = best.z; player.yaw = Math.PI; player.pitch = -.05; player.sitting = true; mark("#vcSit", true);
+      teacherSay(`كده ممتاز يا ${me.username}، ركّز معايا في الشرح.`, false);
     }
-    function toggleMiniCalc() {
-      const mc = wrap.querySelector("#vcMiniCalc");
-      const open = mc.style.display === "block";
-      mc.style.display = open ? "none" : "block";
-      if (!open && player.entered) teacherSay("حلو، استخدم الآلة المصغّرة عشان تتأكد من أرقامك!", false);
+    function toggleCalc() { const c = $("#vcCalc"), open = !c.classList.contains("on"); c.classList.toggle("on", open); mark("#vcCalcBtn", open); }
+    function cycleView() {
+      view = (view + 1) % 3; mark("#vcView", view);
+      toast([L("الكاميرا: بعينك", "Camera: first person"), L("الكاميرا: من ورا", "Camera: third person"), L("الكاميرا: على السبورة", "Camera: board")][view], 1600);
     }
     function toggleDoor() {
-      doorOpen = doorOpen > 0.5 ? 0 : 1;
-      if (doorOpen && !player.entered) {
-        player.entered = true;
-        teacherSay(`أهلاً يا ${me.username}! نورت السنتر، ادخل اقعد وهبدأ شرح ${lessonTopic} فوراً!`, false, true); tState.nextExplainTs = Date.now() + 4500;
-      }
+      if (Math.hypot(player.x, player.z - ROOM.doorZ) > 2.4) { toast(L("قرّب من الباب الأول.", "Walk up to the door first.")); return; }
+      if (doorTarget && Math.abs(player.z - ROOM.doorZ) < .5 && Math.abs(player.x) < 1.1) { toast(L("ابعد عن فتحة الباب علشان يتقفل.", "Step out of the doorway to close it.")); return; }
+      doorTarget = doorTarget ? 0 : 1;
+    }
+    function raiseHand() {
+      if (!player.entered) { toast(L("ادخل الحصة الأول.", "Join the class first.")); return; }
+      if (player.handUntil > Date.now()) { player.handUntil = 0; mark("#vcHand", false); return; }
+      player.handUntil = Date.now() + 6000; mark("#vcHand", true);
+      lastSpokenSay = "🙋 رافع إيدي";
+      openTeacher(`اتفضل يا ${me.username}، سؤالك إيه؟`);
+    }
+    function openTeacher(greet) {
+      tState.focusedOnUser = true; tState.turning = false;
+      closePanels();
+      $("#vcTeacher").classList.add("on");
+      teacherSay(greet || `أيوه يا ${me.username}، أنا معاك. اسأل اللي عايزه.`, false, true);
+    }
+    function closePanels() { ["#vcTeacher", "#vcTalk"].forEach(s => $(s).classList.remove("on")); mark("#vcChatBtn", false); }
+    function openTalk(member) {
+      closePanels();
+      tState.focusedOnUser = false;
+      activeFriend = member || null;
+      $("#vcTalkTarget").textContent = member ? `${L("إلى", "To")}: ${member.username}` : L("كلام في الحصة", "Say it to the class");
+      $("#vcKick").style.display = member && isOnline && canTeach ? "inline-block" : "none";
+      $("#vcTalk").classList.add("on"); mark("#vcChatBtn", true);
+      setTimeout(() => $("#vcChatIn").focus(), 60);
     }
 
-    wrap.querySelector("#vcJump").onclick = doJump;
-    wrap.querySelector("#vcSit").onclick = doSitToggle;
-    wrap.querySelector("#vcCalcBtn").onclick = toggleMiniCalc;
-    wrap.querySelector("#vcDoorBtn").onclick = toggleDoor;
-    wrap.querySelector("#vcMcClose").onclick = () => { wrap.querySelector("#vcMiniCalc").style.display = "none"; };
+    $("#vcJump").onclick = doJump;
+    $("#vcSit").onclick = doSitToggle;
+    $("#vcCalcBtn").onclick = toggleCalc;
+    $("#vcDoor").onclick = toggleDoor;
+    $("#vcView").onclick = cycleView;
+    $("#vcHand").onclick = raiseHand;
+    $("#vcChatBtn").onclick = () => $("#vcTalk").classList.contains("on") ? closePanels() : openTalk(null);
+    $("#vcTalkClose").onclick = closePanels;
+    $("#vcTchClose").onclick = () => { closePanels(); tState.focusedOnUser = false; tState.nextExplainTs = Date.now() + 2500; };
+    $("#vcCalcClose").onclick = toggleCalc;
+    $("#vcRepeat").onclick = () => { lessonIdx = Math.max(0, lessonIdx - 1); tState.focusedOnUser = false; closePanels(); tState.explainingBusy = false; explainNextPoint(); };
 
-    // Mini VOLTAGE Calculator logic
-    let mcExpr = "";
-    const mcDisp = wrap.querySelector("#vcMcDisp");
-    wrap.querySelectorAll("[data-mc]").forEach(btn => {
-      btn.onclick = () => {
-        const k = btn.dataset.mc;
-        if (k === "C") { mcExpr = ""; mcDisp.value = "0"; return; }
-        if (k === "√") {
-          try { const v = Function(`"use strict";return (${mcExpr || mcDisp.value || 0})`)(); mcExpr = String(Math.sqrt(Number(v))); mcDisp.value = mcExpr; } catch (e) { mcDisp.value = "Err"; mcExpr = ""; }
-          return;
-        }
-        if (k === "%") {
-          try { const v = Function(`"use strict";return (${mcExpr || mcDisp.value || 0})`)(); mcExpr = String(Number(v) / 100); mcDisp.value = mcExpr; } catch (e) { mcDisp.value = "Err"; mcExpr = ""; }
-          return;
-        }
-        if (k === "=") {
-          try {
-            if (!/^[0-9+\-*/().\s]+$/.test(mcExpr)) return;
-            const res = Function(`"use strict";return (${mcExpr})`)();
-            mcExpr = String(Number.isFinite(res) ? +res.toFixed(6) : "Err");
-            mcDisp.value = mcExpr;
-          } catch (e) { mcDisp.value = "Err"; mcExpr = ""; }
-          return;
-        }
-        mcExpr += k;
-        mcDisp.value = mcExpr;
-      };
+    let expr = "";
+    const disp = $("#vcDisp");
+    wrap.querySelectorAll("[data-k]").forEach(b => b.onclick = () => {
+      const k = b.dataset.k;
+      if (k === "C") expr = "";
+      else if (k === "⌫") expr = expr.slice(0, -1);
+      else if (k === "=" || k === "√" || k === "%") {
+        try {
+          if (!/^[0-9+\-*/().\s]+$/.test(expr)) return;
+          let v = Function(`"use strict";return (${expr})`)();
+          if (k === "√") v = Math.sqrt(v);
+          if (k === "%") v /= 100;
+          if (!Number.isFinite(v)) throw 0;
+          expr = String(+v.toFixed(8));
+        } catch (e) { expr = ""; disp.textContent = "خطأ"; return; }
+      } else expr += k;
+      disp.textContent = expr || "0";
     });
 
-    // Live Chat & Voice Input (Teacher hears you & Friend sees/hears you!)
-    const chatIn = wrap.querySelector("#vcChatIn");
-    const sendChat = () => {
-      const val = (chatIn.value || "").trim().slice(0, 180);
+    function sendChat(input) {
+      const val = (input.value || "").trim().slice(0, 180);
       if (!val) return;
-      chatIn.value = "";
-      lastSpokenSay = activeFriendTarget ? `@${activeFriendTarget.username}: ${val}` : val;
+      input.value = "";
+      lastSpokenSay = activeFriend ? `@${activeFriend.username}: ${val}` : val;
       speakCenter(val, myVoice);
+      const callsTeacher = /(مستر|يا\s*[أا]ستاذ|يا\s*مس|يا\s*حاج|يا\s*[أا]بو|teacher|mr\.|ms\.)/i.test(val);
+      if (callsTeacher) { openTeacher("سامعك، ثانية واحدة."); teacherRespondToStudent(val); }
+      else if (player.entered && tState.talking && !activeFriend) teacherSay(`هش! مفيش كلام في نص الحصة يا ${me.username}. لو عندك سؤال ارفع إيدك.`, true, true);
+    }
+    const sendToTeacher = () => { const i = $("#vcTchIn"), v = i.value.trim().slice(0, 180); if (!v) return; i.value = ""; teacherRespondToStudent(v); };
+    $("#vcChatSend").onclick = () => sendChat($("#vcChatIn"));
+    $("#vcChatIn").onkeydown = e => { if (e.key === "Enter") sendChat($("#vcChatIn")); };
+    $("#vcTchSend").onclick = sendToTeacher;
+    $("#vcTchIn").onkeydown = e => { if (e.key === "Enter") sendToTeacher(); };
 
-      // Check if the student called the teacher by name or title!
-      const tName = (matchedTeacher.ar || server.teacher_name || "").toLowerCase();
-      const low = val.toLowerCase();
-      const tTokens = tName.split(/\s+/).filter(w => w.length >= 3 && !["الأستاذ", "المستر", "الحاج", "مس", "طنط", "أبو"].includes(w));
-      const calledTeacher =
-        /(مستر|يا\s*أستاذ|يا\s*استاذ|يا\s*مس|يا\s*حاج|يا\s*أبو|يا\s*ابو|teacher|mr\.|ms\.)/i.test(val) ||
-        tTokens.some(tok => low.includes(tok));
-
-      if (calledTeacher) {
-        teacherRespondToStudent(val);
-        return;
-      }
-
-      // Otherwise, if calling someone else or talking loudly during class -> Teacher scolds!
-      const calledFriend = activeFriendTarget || remoteMembers.find(m => m.user_id !== me.id && m.username && low.includes(m.username.toLowerCase()));
-      if (calledFriend || (/^يا\s+/.test(val.trim()) && player.entered)) {
-        const who = calledFriend ? calledFriend.username : "زميلك";
-        teacherSay(`بتنادي على ${who} ليه في نص الحصة يا ${me.username}؟ اسكت وركّز في الشرح!`, true, true);
-      } else if (player.entered && tState.talking) {
-        teacherSay(`هش! مفيش كلام في نص الحصة يا ${me.username}! عايز تسأل ناديني أنا.`, true, true);
-      }
-    };
-    wrap.querySelector("#vcChatSend").onclick = sendChat;
-    chatIn.onkeydown = e => { if (e.key === "Enter") sendChat(); };
-
-    // Microphone SpeechRecognition (Arabic Egypt!)
     let rec = null;
-    wrap.querySelector("#vcMicBtn").onclick = () => {
+    function listen(btn, input, send) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { chatIn.focus(); V.toast && V.toast(L("المتصفح مش بيدعم المايك، اكتب في الشات تحت!", "Mic not supported here, type below!")); return; }
-      const btn = wrap.querySelector("#vcMicBtn");
-      if (rec) { try { rec.stop(); } catch (e) {} rec = null; btn.textContent = "🎙️"; return; }
-      rec = new SR();
-      rec.lang = V.lang === "en" ? "en-US" : "ar-EG";
-      rec.interimResults = false;
-      btn.textContent = "🔴";
-      rec.onresult = ev => {
-        const heard = ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : "";
-        if (heard) {
-          chatIn.value = heard;
-          sendChat();
-        }
-      };
-      rec.onerror = () => { btn.textContent = "🎙️"; rec = null; };
-      rec.onend = () => { btn.textContent = "🎙️"; rec = null; };
-      try { rec.start(); } catch (e) { btn.textContent = "🎙️"; rec = null; }
-    };
-
-    // Fullscreen Landscape Toggle
-    const fullBtn = wrap.querySelector("#vcFullBtn");
-    const syncFullLabel = () => {
-      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      if (fullBtn) fullBtn.innerHTML = isFs ? `✕ ${L("تصغير", "Exit Full")}` : `⛶ ${L("بالعرض", "Landscape")}`;
-      setTimeout(() => { try { window.dispatchEvent(new Event("resize")); } catch (e) {} }, 120);
-    };
-    const onFsChange = () => syncFullLabel();
-    document.addEventListener("fullscreenchange", onFsChange);
-    document.addEventListener("webkitfullscreenchange", onFsChange);
-    if (fullBtn) {
-      fullBtn.onclick = async () => {
-        try {
-          const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-          if (!isFs) {
-            if (wrap.requestFullscreen) await wrap.requestFullscreen();
-            else if (wrap.webkitRequestFullscreen) await wrap.webkitRequestFullscreen();
-            if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(() => {});
-          } else {
-            if (document.exitFullscreen) await document.exitFullscreen();
-            else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
-            if (screen.orientation && screen.orientation.unlock) { try { screen.orientation.unlock(); } catch (e) {} }
-          }
-        } catch (e) {}
-        syncFullLabel();
-      };
+      if (!SR) { input.focus(); toast(L("المايك مش متاح هنا، اكتب رسالتك.", "Mic isn't available here, type instead.")); return; }
+      if (rec) { try { rec.stop(); } catch (e) {} return; }
+      rec = new SR(); rec.lang = V.lang === "en" ? "en-US" : "ar-EG";
+      btn.classList.add("on");
+      const end = () => { btn.classList.remove("on"); rec = null; };
+      rec.onresult = ev => { input.value = ev.results[0][0].transcript || ""; send(); };
+      rec.onerror = () => { end(); toast(L("المايك محتاج إذن، أو الموقع لازم يكون HTTPS.", "Mic needs permission, or the site must use HTTPS.")); };
+      rec.onend = end;
+      try { rec.start(); } catch (e) { end(); }
     }
+    $("#vcMic").onclick = () => listen($("#vcMic"), $("#vcChatIn"), () => sendChat($("#vcChatIn")));
+    $("#vcTchMic").onclick = () => listen($("#vcTchMic"), $("#vcTchIn"), sendToTeacher);
 
-
-    let activeFriendTarget = null;
-    const talkBar = wrap.querySelector("#vcTalkBar");
-    const talkTargetEl = wrap.querySelector("#vcTalkTarget");
-    const kickBtn = wrap.querySelector("#vcKickTarget");
-    wrap.querySelector("#vcTalkClose").onclick = () => {
-      activeFriendTarget = null;
-      talkTargetEl.textContent = `📢 ${L("اتكلم في الحصة (نادي على المستر أو صاحبك)", "Speak out loud in class")}`;
-      kickBtn.style.display = "none";
-    };
-    kickBtn.onclick = () => {
-      if (!activeFriendTarget || !isOnline) return;
-      fetch(`/api/online/servers/${server.id}/sync`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Auth-Token": V.onlineToken },
-        body: JSON.stringify({ x: player.x, z: player.z, yaw: player.yaw, kick_user_id: activeFriendTarget.user_id }),
-      }).catch(() => {});
-      talkBar.style.display = "none";
-      activeFriendTarget = null;
+    const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+    const onFs = () => { mark("#vcFull", fsEl()); setTimeout(resize, 150); };
+    document.addEventListener("fullscreenchange", onFs);
+    document.addEventListener("webkitfullscreenchange", onFs);
+    $("#vcFull").onclick = async () => {
+      try {
+        if (!fsEl()) {
+          const req = wrap.requestFullscreen || wrap.webkitRequestFullscreen;
+          if (!req) { toast(L("ملء الشاشة مش متاح هنا، لف الموبايل بالعرض.", "Rotate your phone instead.")); return; }
+          await req.call(wrap);
+          screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {});
+        } else await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } catch (e) { toast(L("ملء الشاشة مش متاح هنا، لف الموبايل بالعرض.", "Rotate your phone instead.")); }
     };
 
-    // Teacher EDU AI modal bindings
-    const tchPanel = wrap.querySelector("#vcTeacherChat");
-    const tchIn = wrap.querySelector("#vcTchIn");
-    wrap.querySelector("#vcTchClose").onclick = () => {
-      tchPanel.style.display = "none";
-      tState.focusedOnUser = false;
-      tState.nextExplainTs = Date.now() + 2800;
+    $("#vcKick").onclick = () => {
+      if (!activeFriend || !isOnline) return;
+      fetch(V.net(`/api/online/servers/${server.id}/sync`), {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Auth-Token": V.onlineToken },
+        body: JSON.stringify({ x: player.x, z: player.z, yaw: player.yaw, kick_user_id: activeFriend.user_id }),
+      }).then(() => toast(L("تم الطرد.", "Removed."))).catch(() => toast(L("مقدرتش أوصل للسيرفر.", "Server unreachable.")));
+      closePanels(); activeFriend = null;
     };
-    const sendToTeacher = () => {
-      const val = (tchIn.value || "").trim().slice(0, 180);
-      if (!val) return;
-      tchIn.value = "";
-      teacherRespondToStudent(val);
-    };
-    wrap.querySelector("#vcTchSend").onclick = sendToTeacher;
-    tchIn.onkeydown = e => { if (e.key === "Enter") sendToTeacher(); };
-    let tchRec = null;
-    wrap.querySelector("#vcTchMic").onclick = () => {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { tchIn.focus(); return; }
-      const b = wrap.querySelector("#vcTchMic");
-      if (tchRec) { try { tchRec.stop(); } catch (e) {} tchRec = null; b.textContent = "🎙️"; return; }
-      tchRec = new SR();
-      tchRec.lang = V.lang === "en" ? "en-US" : "ar-EG";
-      tchRec.interimResults = false;
-      b.textContent = "🔴";
-      tchRec.onresult = ev => {
-        const heard = ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : "";
-        if (heard) { tchIn.value = heard; sendToTeacher(); }
-      };
-      tchRec.onerror = () => { b.textContent = "🎙️"; tchRec = null; };
-      tchRec.onend = () => { b.textContent = "🎙️"; tchRec = null; };
-      try { tchRec.start(); } catch (e) { b.textContent = "🎙️"; tchRec = null; }
-    };
-
-    function onMemberClick(member) {
-      if (member.user_id === -999) {
-        tState.focusedOnUser = true;
-        tState.turning = false;
-        tchPanel.style.display = "block";
-        talkBar.style.display = "none";
-        teacherSay(`أيوه يا ${me.username}، أنا مركز معاك تماماً! اسألني اللي عايزه.`, false, true);
-        setTimeout(() => tchIn.focus(), 60);
-        return;
-      }
-      // Clicking a friend pops up the bottom neon chat bar targeted directly to them!
-      activeFriendTarget = member;
-      tchPanel.style.display = "none";
-      talkTargetEl.textContent = `💬 ${L("إلى", "To")}: ${member.username}`;
-      const isMod = me.role === "admin" || me.role === "teacher" || (opts.server && opts.server.owner_id === me.id);
-      kickBtn.style.display = isMod ? "inline-block" : "none";
-      talkBar.style.display = "flex";
-      setTimeout(() => chatIn.focus(), 60);
-    }
 
     function isBlocked(nx, nz) {
-      if (nx < ROOM.minX || nx > ROOM.maxX || nz < ROOM.minZ || nz > ROOM.maxZ) return true;
-      if ((player.z > ROOM.doorZ && nz <= ROOM.doorZ) || (player.z < ROOM.doorZ && nz >= ROOM.doorZ)) {
-        if (Math.abs(nx) > ROOM.doorHalfW || doorOpen < 0.35) return true;
-      }
-      for (const d of DESKS) {
-        if (Math.abs(nx - d.x) < d.w * 0.56 && Math.abs(nz - d.z) < d.d * 0.56) return true;
-      }
-      if (Math.hypot(nx - tState.x, nz - tState.z) < 0.8) {
-        if (Date.now() - player.lastBumpTs > 3200) {
-          player.lastBumpTs = Date.now();
-          teacherSay(L("حاسب يا ابني خبطت فيا! ارجع مكانك!", "Watch out! You bumped into me!"), true, true);
-        }
-        return true;
-      }
-      for (const m of remoteMembers) {
-        if (m.user_id !== me.id && Math.hypot(nx - (m.x || 0), nz - (m.z || 0)) < 0.65) {
-          if (Date.now() - player.lastBumpTs > 4500) {
-            player.lastBumpTs = Date.now();
-            teacherSay(`بلاش تزق زميلك ${m.username || ""} يا بطل!`, false);
-          }
-          return true;
-        }
-      }
+      if (nx < ROOM.minX || nx > ROOM.maxX || nz < -5.4 || nz > ROOM.maxZ) return true;
+      if (Math.abs(nz - ROOM.doorZ) < .25 && (Math.abs(nx) > .8 || doorOpen < .6)) return true;
+      if ((player.z - ROOM.doorZ) * (nz - ROOM.doorZ) < 0 && (Math.abs(nx) > .8 || doorOpen < .6)) return true;
+      for (const d of DESKS) if (Math.abs(nx - d.x) < d.w / 2 + .18 && nz > d.z - d.d / 2 - .18 && nz < d.z + d.d / 2 + .12) return true;
+      for (const [x, z, w, h] of SOLIDS) if (Math.abs(nx - x) < w + .2 && Math.abs(nz - z) < h + .2) return true;
+      if (Math.hypot(nx - tState.x, nz - tState.z) < .6) return true;
       return false;
     }
 
-    function proj(wx, wy, wz, W, H) {
-      const dx = wx - player.x, dz = wz - player.z;
-      const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
-      const rx = dx * cos - dz * sin, rz = dx * sin + dz * cos;
-      if (rz <= 0.22) return null;
-      const fov = Math.min(W, H) * 0.94;
-      const eyeY = (player.sitting ? 1.06 : 1.54) + player.y;
-      return { x: W / 2 + (rx / rz) * fov, y: H * 0.5 - ((wy - eyeY) / rz) * fov, z: rz, s: fov / rz };
-    }
-    function drawQuad(pts, fill, stroke, lw = 1.5) {
-      if (pts.some(p => !p)) return;
-      ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.closePath();
-      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
-    }
-
+    let online = true;
     async function doSync() {
-      if (!isOnline || destroyed) return;
-      const sayNow = lastSpokenSay; lastSpokenSay = "";
+      if (!isOnline || destroyed || syncing) return;
+      syncing = true;
+      const say = lastSpokenSay; lastSpokenSay = "";
       try {
-        const res = await fetch(`/api/online/servers/${server.id}/sync`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Auth-Token": V.onlineToken },
+        const res = await fetch(V.net(`/api/online/servers/${server.id}/sync`), {
+          method: "POST", headers: { "Content-Type": "application/json", "X-Auth-Token": V.onlineToken },
           body: JSON.stringify({
-            x: +player.x.toFixed(2), y: +player.y.toFixed(2), z: +player.z.toFixed(2),
-            yaw: +player.yaw.toFixed(2), jumping: player.jumping, sitting: player.sitting,
-            walking: player.walking, writing: false, device: me.device || "phone",
-            say: sayNow, board_text: canTeach ? boardText : undefined,
+            x: +player.x.toFixed(2), y: +player.y.toFixed(2), z: +player.z.toFixed(2), yaw: +player.yaw.toFixed(2),
+            jumping: player.jumping, sitting: player.sitting, walking: player.walking, writing: player.handUntil > Date.now(),
+            device: me.device || "phone", say, board_text: canTeach ? boardText : undefined,
           }),
         });
         const data = await res.json();
         if (data.kicked) { alert(L("تم طردك من الحصة!", "Kicked from class!")); cleanup(); return; }
-        if (data.ok) {
-          remoteMembers = data.members || [];
-          if (!canTeach && data.server && data.server.board_text) boardText = data.server.board_text;
-          const cnt = wrap.querySelector("#vcCount");
-          if (cnt) cnt.textContent = `${Math.max(1, remoteMembers.length)}/${server.max_students || 25}`;
-          for (const m of remoteMembers) {
-            if (m.user_id === me.id) continue;
-            if (m.last_msg && m.last_msg_ts > (spokenSeen[m.user_id] || 0)) {
-              spokenSeen[m.user_id] = m.last_msg_ts;
-              speakCenter(m.last_msg, m.role === "teacher" ? teacherVoice : getStudentVoice(m));
-            }
-            // Teacher actively watches your friend's movements too!
-            const nowS = Date.now();
-            if (!tState.focusedOnUser && nowS - (friendWarnTs[m.user_id] || 0) > 12000) {
-              if (m.jumping) {
-                friendWarnTs[m.user_id] = nowS;
-                teacherSay(`يا ${m.username} متنطش في الفصل! اقعد ركّز معايا!`, false);
-              } else if (m.walking && !m.sitting && tState.talking) {
-                friendWarnTs[m.user_id] = nowS;
-                teacherSay(`يا ${m.username} بتلف ليه وأنا بشرح؟ ارجع اقعد مكانك!`, false);
-              }
-            }
+        if (!data.ok) throw new Error(data.error || "sync");
+        if (!online) { online = true; toast(L("رجع الاتصال.", "Reconnected.")); }
+        remoteMembers = data.members || [];
+        if (!canTeach && data.server && data.server.board_text) boardText = data.server.board_text;
+        $("#vcCount").textContent = `${Math.max(1, remoteMembers.length)}/${server.max_students || 25}`;
+        for (const m of remoteMembers) {
+          if (m.user_id !== me.id && m.last_msg && m.last_msg_ts > (spokenSeen[m.user_id] || 0) && data.ts - m.last_msg_ts < 8) {
+            spokenSeen[m.user_id] = m.last_msg_ts;
+            m.sayUntil = Date.now() + 6000; sayUntil[m.user_id] = m.sayUntil;
+            speakCenter(m.last_msg, m.role === "teacher" ? teacherVoice : getStudentVoice(m));
           }
         }
-      } catch (e) {}
+      } catch (e) {
+        if (say) lastSpokenSay = say;
+        if (online) { online = false; toast(L("الاتصال بالسيرفر اتقطع، بحاول تاني…", "Connection lost, retrying…"), 6000); }
+      } finally { syncing = false; }
     }
-    if (isOnline) { doSync(); syncTimer = setInterval(doSync, 700); }
+
+    // name tags and speech bubbles are HTML so Arabic stays sharp
+    const tags = new Map();
+    function tag(id, pos, name, say, cls) {
+      let el = tags.get(id);
+      if (!el) { el = document.createElement("div"); el.innerHTML = "<p></p><b></b>"; labels.appendChild(el); tags.set(id, el); }
+      el.className = "vc-tag " + (cls || "");
+      el.seen = true;
+      if (!pos) { el.style.display = "none"; return; }
+      el.style.display = "";
+      el.style.transform = `translate(${pos.x}px,${pos.y}px) translate(-50%,-100%)`;
+      el.lastChild.textContent = name;
+      el.firstChild.textContent = say || "";
+      el.firstChild.style.display = say ? "" : "none";
+    }
 
     let lastT = performance.now();
     function frame(now) {
       if (destroyed) return;
-      const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
-      const t = now * 0.001, W = cv.width, H = cv.height;
+      const dt = Math.min(.05, (now - lastT) / 1000); lastT = now;
+      const t = now / 1000, ms = Date.now();
 
-      if (keys["q"] || keys["arrowleft"]) player.yaw -= 2.1 * dt;
-      if (keys["e"] || keys["arrowright"]) player.yaw += 2.1 * dt;
-      let fwd = 0, strafe = 0;
-      if (keys["w"] || keys["arrowup"]) fwd += 1;
-      if (keys["s"] || keys["arrowdown"]) fwd -= 1;
-      if (keys["d"]) strafe += 1;
-      if (keys["a"]) strafe -= 1;
-      if (joy.active) { fwd -= joy.y; strafe += joy.x; }
-
+      if (keys.KeyQ || keys.ArrowLeft) player.yaw += 2.1 * dt;
+      if (keys.KeyE || keys.ArrowRight) player.yaw -= 2.1 * dt;
+      let fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+      let side = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+      if (joy.active) { fwd -= joy.y; side += joy.x; }
       player.walking = false;
-      if (!player.sitting && (Math.abs(fwd) > 0.05 || Math.abs(strafe) > 0.05)) {
-        const len = Math.max(1, Math.hypot(fwd, strafe));
-        fwd /= len; strafe /= len;
-        const speed = 3.9 * dt;
-        const mx = (Math.sin(player.yaw) * fwd + Math.cos(player.yaw) * strafe) * speed;
-        const mz = (Math.cos(player.yaw) * fwd - Math.sin(player.yaw) * strafe) * speed;
+      if (Math.hypot(fwd, side) > .12) {
+        standUp();
+        const len = Math.max(1, Math.hypot(fwd, side)), sp = 3.0 * dt / len;
+        const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
+        const mx = (sy * fwd - cy * side) * sp, mz = (cy * fwd + sy * side) * sp;
         if (!isBlocked(player.x + mx, player.z)) player.x += mx;
         if (!isBlocked(player.x, player.z + mz)) player.z += mz;
-        player.walking = true; player.walkPhase += dt * 9.5;
-        if (player.entered && tState.talking) {
+        player.walking = true;
+        if (player.entered && tState.talking && player.z < ROOM.doorZ) {
           player.movingWhileExplainMs += dt * 1000;
-          if (player.movingWhileExplainMs > 2200 && Date.now() - player.lastMoveCommentTs > 9000) {
-            player.lastMoveCommentTs = Date.now();
-            player.movingWhileExplainMs = 0;
-            teacherSay(`يا ${me.username} بتلف ليه وأنا بشرح؟ اقعد مكانك وركّز!`, false);
+          if (player.movingWhileExplainMs > 3500 && ms - player.lastMoveCommentTs > 12000) {
+            player.lastMoveCommentTs = ms; player.movingWhileExplainMs = 0;
+            teacherSay(`يا ${me.username} بتلف ليه وأنا بشرح؟ اقعد وركّز.`, false);
           }
         }
-        if (Math.abs(player.x) < 1.45 && Math.abs(player.z - ROOM.doorZ) < 1.8 && doorOpen < 1) {
-          doorOpen = Math.min(1, doorOpen + dt * 3.0);
-          if (!player.entered && player.z < ROOM.doorZ - 0.1) {
-            player.entered = true;
-            teacherSay(`أهلاً يا ${me.username}! نورت الحصة، اقعد بسرعة وهبدأ أشرح ${lessonTopic} دلوقتي!`, false, true); tState.nextExplainTs = Date.now() + 4500;
-          }
-        }
+      }
+      if (!player.entered && player.z < ROOM.doorZ - .3) {
+        player.entered = true;
+        teacherSay(`أهلاً يا ${me.username}! نورت الحصة، اقعد وهبدأ الشرح.`, false, true); tState.nextExplainTs = ms + 4500;
       }
       if (player.y > 0 || player.vy > 0) {
-        player.y += player.vy * dt; player.vy -= 14.5 * dt;
+        player.y += player.vy * dt; player.vy -= 12 * dt;
         if (player.y <= 0) { player.y = 0; player.vy = 0; player.jumping = false; }
       }
+      doorOpen += (doorTarget - doorOpen) * Math.min(1, dt * 6);
+      if (player.handUntil && ms > player.handUntil) { player.handUntil = 0; mark("#vcHand", false); }
+      if (tState.turning && ms > tState.writeUntil) tState.turning = false;
+      if (tState.talking && ms > tState.talkDeadline) tState.talking = false;   // never stall if audio gives no end event
+      if (tState.bubbleUntil && ms > tState.bubbleUntil) tState.bubbleText = "";
+      if (tState.scoldUntil && ms > tState.scoldUntil) tState.scolding = false;
+      if (player.entered && !tState.focusedOnUser && !tState.explainingBusy && ms > tState.nextExplainTs && !tState.talking && !tState.scolding) explainNextPoint();
 
-      const nowMs = Date.now();
-      if (tState.turning && nowMs > tState.writeUntil) tState.turning = false;
-      if (tState.bubbleUntil && nowMs > tState.bubbleUntil) tState.bubbleText = "";
-      if (tState.scoldUntil && nowMs > tState.scoldUntil) tState.scolding = false;
-      if (player.entered && !tState.focusedOnUser && !tState.explainingBusy && nowMs > tState.nextExplainTs && !tState.talking && !tState.scolding) {
-        explainNextPoint();
+      // board: animate the handwriting when the text changes
+      if (boardText !== shownBoard) { shownBoard = boardText; boardStart = ms; boardDone = false; }
+      if (!boardDone && ms - boardPaint > 90) {
+        const k = Math.min(1, (ms - boardStart) / 1700);
+        VWorld.writeBoard(tex, shownBoard, k); boardPaint = ms; boardDone = k >= 1;
       }
+      // teacher walks to the board to write, back to the middle to explain
+      const goal = tState.turning ? { x: 2.0, z: -5.0 } : { x: -.3, z: -3.9 };
+      const gap = Math.hypot(goal.x - tState.x, goal.z - tState.z), step = Math.min(gap, 2.2 * dt);
+      const moving = gap > .06;
+      if (moving) { tState.x += (goal.x - tState.x) / gap * step; tState.z += (goal.z - tState.z) / gap * step; }
+      const wantYaw = moving ? Math.atan2(goal.x - tState.x, goal.z - tState.z) : tState.turning ? Math.PI : Math.atan2(player.x - tState.x, player.z - tState.z) * (tState.focusedOnUser ? 1 : .35);
+      tState.yaw += Math.atan2(Math.sin(wantYaw - tState.yaw), Math.cos(wantYaw - tState.yaw)) * Math.min(1, dt * 7);
 
-      // ── 1) LUXURY ENCLOSED NEON GYPSUM-BOARD CENTER (NO BLOCKS, NO SKY!) ──
-      const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
-      bgGrad.addColorStop(0, "#102344"); bgGrad.addColorStop(1, "#050914");
-      ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, W, H);
+      let eye = [player.x, (player.sitting ? 1.28 : 1.66) + player.y, player.z], yaw = player.yaw, pitch = player.pitch;
+      if (view === 1) {
+        let d = 2.3;
+        const ex = () => player.x - Math.sin(yaw) * d, ez = () => player.z - Math.cos(yaw) * d;
+        while (d > .3 && (ex() < -6.2 || ex() > 6.2 || ez() < -5.7 || ez() > 8.1 )) d -= .15;
+        eye = [ex(), eye[1] + .55, ez()]; pitch = player.pitch - .22;
+      } else if (view === 2) { eye = [0, 2.6, cv.width < cv.height ? 2.4 : -.6]; yaw = Math.PI; pitch = -.04; }
+      R.begin(eye, yaw, pitch);
+      // third person looks over the partition like a dollhouse, so skip it when it would block the view
+      VWorld.drawRoom(R, tex, { door: doorOpen, t, cut: view === 1 && (player.z - ROOM.doorZ) * (eye[2] - ROOM.doorZ) < 0 });
+      VWorld.drawPerson(R, { x: tState.x, z: tState.z, yaw: tState.yaw, look: matchedTeacher.look, walk: moving, talk: tState.talking, write: tState.turning && !moving, angry: tState.scolding, t });
+      npcs.forEach(n => VWorld.drawPerson(R, { ...n, yaw: Math.PI, sit: true, t }));
+      if (view !== 0) VWorld.drawPerson(R, { x: player.x, y: player.y, z: player.z, yaw: player.yaw, look: lookOf(me.avatar), walk: player.walking, sit: player.sitting, hand: player.handUntil > ms, t });
 
-      // Glossy Marble Floor with subtle cyan/violet ambient neon glow
-      const flr = ctx.createLinearGradient(0, H * 0.46, 0, H);
-      flr.addColorStop(0, "#162540"); flr.addColorStop(0.55, "#0d162a"); flr.addColorStop(1, "#070c18");
-      ctx.fillStyle = flr; ctx.fillRect(0, H * 0.46, W, H * 0.54);
-
-      // Perspective tile grid on floor (depth cues!)
-      ctx.strokeStyle = "rgba(56,189,248,0.13)"; ctx.lineWidth = 1;
-      for (let gx = -6; gx <= 6; gx += 1.5) {
-        const a = proj(gx, 0, -5.8, W, H), b = proj(gx, 0, 8.0, W, H);
-        if (a && b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
-      }
-      for (let gz = -5; gz <= 8; gz += 1.3) {
-        const a = proj(-6.5, 0, gz, W, H), b = proj(6.5, 0, gz, W, H);
-        if (a && b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
-      }
-
-      // Sealed Walls with rich gradients & acoustic wood accent slats
-      drawQuad([proj(-6.5, 4.4, -5.8, W, H), proj(6.5, 4.4, -5.8, W, H), proj(6.5, 0, -5.8, W, H), proj(-6.5, 0, -5.8, W, H)], "#10213f", "#00f0ff", 1.8);
-      drawQuad([proj(-6.5, 4.4, -5.8, W, H), proj(-6.5, 4.4, 8.2, W, H), proj(-6.5, 0, 8.2, W, H), proj(-6.5, 0, -5.8, W, H)], "#0c2d42", "#06b6d4", 1.6);
-      drawQuad([proj(6.5, 4.4, -5.8, W, H), proj(6.5, 4.4, 8.2, W, H), proj(6.5, 0, 8.2, W, H), proj(6.5, 0, -5.8, W, H)], "#231942", "#a855f7", 1.6);
-      drawQuad([proj(-6.5, 4.4, 8.2, W, H), proj(6.5, 4.4, 8.2, W, H), proj(6.5, 0, 8.2, W, H), proj(-6.5, 0, 8.2, W, H)], "#101c3a", "#38bdf8", 1.6);
-
-      // Decorative vertical acoustic wood slats along side walls
-      for (let sz = -4.6; sz <= 3.0; sz += 0.95) {
-        drawQuad([proj(-6.44, 3.6, sz, W, H), proj(-6.44, 3.6, sz + 0.14, W, H), proj(-6.44, 0.25, sz + 0.14, W, H), proj(-6.44, 0.25, sz, W, H)], "rgba(217,119,6,0.34)");
-        drawQuad([proj(6.44, 3.6, sz, W, H), proj(6.44, 3.6, sz + 0.14, W, H), proj(6.44, 0.25, sz + 0.14, W, H), proj(6.44, 0.25, sz, W, H)], "rgba(168,85,247,0.32)");
-      }
-
-      // Recessed Gypsum-Board Ceiling + Glowing LED Cove Strips
-      drawQuad([proj(-6.5, 4.4, -5.8, W, H), proj(6.5, 4.4, -5.8, W, H), proj(6.5, 4.4, 8.2, W, H), proj(-6.5, 4.4, 8.2, W, H)], "#0a1122");
-      drawQuad([proj(-5.0, 4.18, -4.6, W, H), proj(5.0, 4.18, -4.6, W, H), proj(5.0, 4.18, 3.2, W, H), proj(-5.0, 4.18, 3.2, W, H)], "#182644", "#00f0ff", 3.2);
-      drawQuad([proj(-4.6, 4.16, -4.2, W, H), proj(4.6, 4.16, -4.2, W, H), proj(4.6, 4.16, -4.04, W, H), proj(-4.6, 4.16, -4.04, W, H)], "#00f0ff");
-      drawQuad([proj(-4.6, 4.16, 2.8, W, H), proj(4.6, 4.16, 2.8, W, H), proj(4.6, 4.16, 2.96, W, H), proj(-4.6, 4.16, 2.96, W, H)], "#fde047");
-
-      // Soft warm spotlights
-      [-3.2, 0, 3.2].forEach(lx => [-2.2, 1.3].forEach(lz => {
-        const lp = proj(lx, 4.15, lz, W, H);
-        if (lp) {
-          ctx.save();
-          ctx.fillStyle = "#fef9c3"; ctx.shadowColor = "#00f0ff"; ctx.shadowBlur = 24;
-          ctx.beginPath(); ctx.ellipse(lp.x, lp.y, Math.max(4, 0.22 * lp.s), Math.max(2, 0.09 * lp.s), 0, 0, Math.PI * 2); ctx.fill();
-          ctx.restore();
-        }
-      }));
-
-      // Framed Nano Banana Posters
-      const pL = proj(-4.6, 2.45, -5.72, W, H);
-      if (pL && POSTERS.arena.complete) { const pw = 1.75 * pL.s, ph = 1.02 * pL.s; ctx.drawImage(POSTERS.arena, pL.x - pw / 2, pL.y - ph / 2, pw, ph); ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2.2; ctx.strokeRect(pL.x - pw / 2, pL.y - ph / 2, pw, ph); }
-      const pR = proj(4.6, 2.45, -5.72, W, H);
-      if (pR && POSTERS.home.complete) { const pw = 1.75 * pR.s, ph = 1.02 * pR.s; ctx.drawImage(POSTERS.home, pR.x - pw / 2, pR.y - ph / 2, pw, ph); ctx.strokeStyle = "#00f0ff"; ctx.lineWidth = 2.2; ctx.strokeRect(pR.x - pw / 2, pR.y - ph / 2, pw, ph); }
-
-      // Glowing VOLTAGE Neon Header
-      const np = proj(0, 3.68, -5.7, W, H);
-      if (np) {
-        ctx.save();
-        ctx.font = `900 ${Math.max(12, Math.round(0.46 * np.s))}px Cairo, sans-serif`;
-        ctx.textAlign = "center"; ctx.shadowColor = "#00f0ff"; ctx.shadowBlur = 22; ctx.fillStyle = "#7ef9ff";
-        ctx.fillText("⚡ VOLTAGE CENTER ⚡", np.x, np.y);
-        ctx.restore();
-      }
-
-      // Sleek Backlit Smartboard + Marker Tray
-      const bl = proj(-3.3, 3.08, -5.64, W, H), br = proj(3.3, 3.08, -5.64, W, H);
-      const blb = proj(-3.3, 1.0, -5.64, W, H), brb = proj(3.3, 1.0, -5.64, W, H);
-      drawQuad([bl, br, brb, blb], "#072022", "#00f0ff", 3);
-      if (bl && br && blb) {
-        const lines = String(boardText || "").split("\n").slice(0, 6);
-        const bw = br.x - bl.x, bh = blb.y - bl.y;
-        ctx.textAlign = "center";
-        lines.forEach((ln, i) => {
-          const isHeader = i === 0;
-          ctx.fillStyle = isHeader ? "#7ef9ff" : (i === lines.length - 1 ? "#fde047" : "#f0fdf4");
-          ctx.font = `${isHeader ? "900" : "700"} ${Math.max(9.5, Math.round(bh * (isHeader ? 0.115 : 0.098)))}px Cairo, sans-serif`;
-          ctx.fillText(ln.slice(0, 56), bl.x + bw / 2, bl.y + bh * (0.17 + i * 0.145));
-        });
-      }
-
-      // Glass Double Entrance Door
-      drawQuad([proj(-6.5, 4.4, ROOM.doorZ, W, H), proj(-1.38, 4.4, ROOM.doorZ, W, H), proj(-1.38, 0, ROOM.doorZ, W, H), proj(-6.5, 0, ROOM.doorZ, W, H)], "#121f3d", "#00f0ff", 1.8);
-      drawQuad([proj(1.38, 4.4, ROOM.doorZ, W, H), proj(6.5, 4.4, ROOM.doorZ, W, H), proj(6.5, 0, ROOM.doorZ, W, H), proj(1.38, 0, ROOM.doorZ, W, H)], "#121f3d", "#00f0ff", 1.8);
-      if (doorOpen < 0.95) {
-        const sl = doorOpen * 1.28;
-        drawQuad([proj(-1.38 - sl, 2.75, ROOM.doorZ, W, H), proj(0 - sl, 2.75, ROOM.doorZ, W, H), proj(0 - sl, 0, ROOM.doorZ, W, H), proj(-1.38 - sl, 0, ROOM.doorZ, W, H)], "rgba(0,240,255,0.22)", "#7ef9ff", 2);
-        drawQuad([proj(0 + sl, 2.75, ROOM.doorZ, W, H), proj(1.38 + sl, 2.75, ROOM.doorZ, W, H), proj(1.38 + sl, 0, ROOM.doorZ, W, H), proj(0 + sl, 0, ROOM.doorZ, W, H)], "rgba(0,240,255,0.22)", "#7ef9ff", 2);
-      }
-
-      // Sleek Beveled Desks with chrome legs & chair backrests (no chunky blocks!)
-      const sortedDesks = [...DESKS].sort((a, b) => Math.hypot(b.x - player.x, b.z - player.z) - Math.hypot(a.x - player.x, a.z - player.z));
-      for (const d of sortedDesks) {
-        const hw = d.w / 2, hd = d.d / 2;
-        // Shadow under desk
-        drawQuad([proj(d.x - hw, 0.01, d.z - hd, W, H), proj(d.x + hw, 0.01, d.z - hd, W, H), proj(d.x + hw, 0.01, d.z + hd + 0.15, W, H), proj(d.x - hw, 0.01, d.z + hd + 0.15, W, H)], "rgba(0,0,0,0.34)");
-        // Chrome legs
-        ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 2.4;
-        [[-hw + 0.08, -hd + 0.08], [hw - 0.08, -hd + 0.08], [-hw + 0.08, hd - 0.08], [hw - 0.08, hd - 0.08]].forEach(([lx, lz]) => {
-          const top = proj(d.x + lx, 0.78, d.z + lz, W, H), bot = proj(d.x + lx, 0, d.z + lz, W, H);
-          if (top && bot) { ctx.beginPath(); ctx.moveTo(top.x, top.y); ctx.lineTo(bot.x, bot.y); ctx.stroke(); }
-        });
-        // Walnut desk surface with glowing cyan front edge
-        drawQuad([proj(d.x - hw, 0.78, d.z - hd, W, H), proj(d.x + hw, 0.78, d.z - hd, W, H), proj(d.x + hw, 0.78, d.z + hd, W, H), proj(d.x - hw, 0.78, d.z + hd, W, H)], "#7c3f18", "#fde68a", 1.2);
-        drawQuad([proj(d.x - hw, 0.78, d.z + hd, W, H), proj(d.x + hw, 0.78, d.z + hd, W, H), proj(d.x + hw, 0.72, d.z + hd, W, H), proj(d.x - hw, 0.72, d.z + hd, W, H)], "#0ea5e9");
-        // Compact chair seat behind desk
-        drawQuad([proj(d.x - 0.28, 0.44, d.z + hd + 0.16, W, H), proj(d.x + 0.28, 0.44, d.z + hd + 0.16, W, H), proj(d.x + 0.28, 0.44, d.z + hd + 0.56, W, H), proj(d.x - 0.28, 0.44, d.z + hd + 0.56, W, H)], "#1e293b", "#38bdf8", 1);
-      }
-
-      // Real Teacher + smoothly interpolated friend avatars sorted by depth
-      clickableHits = [];
-      const tp = proj(tState.x, 0, tState.z, W, H);
-      if (tp && tp.z < 20) {
-        const sc = Math.max(0.4, Math.min(2.35, tp.s / 90));
-        const hit = drawRealTeacher(ctx, tp.x, tp.y, sc, matchedTeacher, tState, t);
-        clickableHits.push({ ...hit, member: { user_id: -999, username: matchedTeacher.ar } });
-      }
+      tags.forEach(el => el.seen = false);
+      clickable = [];
+      const throughWall = z => (z - ROOM.doorZ) * (eye[2] - ROOM.doorZ) < 0 && doorOpen < .5;
+      const head = R.project(tState.x, 2.12, tState.z);
+      const chest = R.project(tState.x, 1.3, tState.z);
+      tag("teacher", throughWall(tState.z) ? null : head, matchedTeacher.ar || server.teacher_name, tState.bubbleText, tState.scolding ? "teacher angry" : "teacher");
+      if (chest && !throughWall(tState.z)) clickable.push({ x: chest.x, y: chest.y, r: Math.max(30, 260 / chest.d), fn: () => openTeacher() });
       for (const m of remoteMembers) {
         if (m.user_id === me.id) continue;
-        const sp = smoothPos[m.user_id] || (smoothPos[m.user_id] = { x: m.x || 0, y: m.y || 0, z: m.z || 0 });
-        sp.x += ((m.x || 0) - sp.x) * Math.min(1, dt * 8);
-        sp.y += ((m.y || 0) - sp.y) * Math.min(1, dt * 10);
-        sp.z += ((m.z || 0) - sp.z) * Math.min(1, dt * 8);
-        const p = proj(sp.x, sp.y, sp.z, W, H);
-        if (!p || p.z > 20) continue;
-        const hit = drawStudentAvatar(ctx, p.x, p.y, Math.max(0.35, Math.min(2.15, p.s / 95)), { ...m, x: sp.x, y: sp.y, z: sp.z }, t);
-        clickableHits.push({ ...hit, member: m });
+        const s = smooth[m.user_id] || (smooth[m.user_id] = { x: +m.x || 0, y: +m.y || 0, z: +m.z || 0, yaw: +m.yaw || 0 });
+        const k = Math.min(1, dt * 8);
+        const walking = m.walking && !m.sitting;
+        s.x += (m.x - s.x) * k; s.y += (m.y - s.y) * k; s.z += (m.z - s.z) * k;
+        s.yaw += Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)) * k;
+        VWorld.drawPerson(R, { x: s.x, y: s.y, z: s.z, yaw: s.yaw, look: lookOf(m.avatar), walk: walking, sit: !!m.sitting, hand: !!m.writing, t, seed: m.user_id });
+        const top = R.project(s.x, (m.sitting ? 1.7 : 2.1) + s.y, s.z), mid = R.project(s.x, 1.1, s.z);
+        tag("u" + m.user_id, throughWall(s.z) ? null : top, m.username || "طالب", sayUntil[m.user_id] > ms ? String(m.last_msg).slice(0, 60) : "");
+        if (mid && !throughWall(s.z)) clickable.push({ x: mid.x, y: mid.y, r: Math.max(28, 220 / mid.d), fn: () => openTalk(m) });
       }
-
+      const dp = R.project(0, 1.3, ROOM.doorZ);
+      if (dp && Math.hypot(player.x, player.z - ROOM.doorZ) < 2.4) clickable.push({ x: dp.x, y: dp.y, r: 60, fn: toggleDoor });
+      tags.forEach((el, id) => { if (!el.seen) { el.remove(); tags.delete(id); } });
       raf = requestAnimationFrame(frame);
     }
-    raf = requestAnimationFrame(frame);
 
     function cleanup() {
+      if (destroyed) return;
       destroyed = true;
-      cancelAnimationFrame(raf);
-      clearInterval(syncTimer);
-      if (_centerAudio) { try { _centerAudio.pause(); } catch (e) {} }
-      if (_teacherAudio) { try { _teacherAudio.pause(); } catch (e) {} }
-      if (rec) { try { rec.stop(); } catch (e) {} }
-      window.removeEventListener("resize", resize);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      document.removeEventListener("fullscreenchange", onFsChange);
-      document.removeEventListener("webkitfullscreenchange", onFsChange);
-      if (document.fullscreenElement || document.webkitFullscreenElement) {
-        try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {}
-      }
-      if (screen.orientation && screen.orientation.unlock) { try { screen.orientation.unlock(); } catch (e) {} }
-      wrap.remove();
+      cancelAnimationFrame(raf); clearInterval(syncTimer); clearTimeout(toastTimer);
+      [_centerAudio, _teacherAudio].forEach(a => { if (a) try { a.pause(); } catch (e) {} });
+      try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+      if (rec) try { rec.stop(); } catch (e) {}
+      [["resize", resize], ["keydown", onKeyDown], ["keyup", onKeyUp], ["pointermove", onMove], ["pointerup", onUp], ["pointercancel", onUp]].forEach(([n, f]) => window.removeEventListener(n, f));
+      document.removeEventListener("fullscreenchange", onFs);
+      document.removeEventListener("webkitfullscreenchange", onFs);
+      if (fsEl()) try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {}
+      try { screen.orientation.unlock(); } catch (e) {}
+      R.dispose(); wrap.remove();
     }
-    wrap.querySelector("#vcExit").onclick = cleanup;
+    $("#vcExit").onclick = cleanup;
+
+    // fill the reception boards with real data
+    tex.info.paint((g, w, h) => {
+      g.fillStyle = "#fdfaf2"; g.fillRect(0, 0, w, h); g.fillStyle = "#22c1e8"; g.fillRect(0, 0, w, 14);
+      g.fillStyle = "#1d2a3a"; g.textAlign = "center";
+      [["حصة النهاردة", 46], [`المادة: ${server.subject}`, 32], [`المدرس: ${matchedTeacher.ar || server.teacher_name}`, 32], [`كود الحصة: ${server.code}`, 32]].forEach(([s, f], i) => { g.font = `800 ${f}px Cairo, sans-serif`; g.fillText(s, w / 2, 66 + i * 52, w - 30); });
+    });
+    fetch(V.net("/api/online/leaderboard")).then(r => r.json()).then(d => {
+      const top = (d.leaders || []).slice(0, 3);
+      if (destroyed || !top.length) return;
+      tex.honor.paint((g, w, h) => {
+        g.fillStyle = "#143a2a"; g.fillRect(0, 0, w, h); g.fillStyle = "#ffe9a8"; g.textAlign = "center";
+        g.font = "900 46px Cairo, sans-serif"; g.fillText("لوحة الأوائل", w / 2, 60);
+        g.font = "700 34px Cairo, sans-serif"; top.forEach((u, i) => g.fillText(`${i + 1}. ${u.username} — ${u.xp} XP`, w / 2, 122 + i * 48, w - 30));
+      });
+    }).catch(() => {});
+
+    if (isOnline) { doSync(); syncTimer = setInterval(doSync, 700); }
+    raf = requestAnimationFrame(frame);
   };
 })();

@@ -219,6 +219,20 @@ def init_online(app, data_dir: Path, admin_check_fn):
             );
         """)
     app.register_blueprint(online_bp)
+    app.after_request(_allow_online_cors)
+
+
+# Lets an app running elsewhere (local install) use online mode on this server.
+# Token header auth only (no cookies); admin routes are not included.
+_CORS_PATHS = ("/api/online/", "/api/tts", "/api/chat", "/api/explain")
+
+
+def _allow_online_cors(resp):
+    if request.path.startswith(_CORS_PATHS):
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Auth-Token, X-Device-Type, Authorization"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return resp
 
 
 def _get_token():
