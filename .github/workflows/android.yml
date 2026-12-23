@@ -159,12 +159,8 @@ jobs:
         run: |
           TAG="v${{ steps.ver.outputs.version }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            if [ "${{ inputs.force_release }}" = "true" ]; then
-              gh release upload "$TAG" VOLTAGE-EDU-AI.apk update.json --clobber
-              echo "Re-published $TAG"
-            else
-              echo "Release $TAG already exists. Bump APP_VERSION (app.py + build.gradle) to publish a new update."
-            fi
+            gh release upload "$TAG" VOLTAGE-EDU-AI.apk update.json --clobber
+            echo "Updated existing release $TAG with Android APK and update.json"
           else
             NOTES=RELEASE_NOTES_AR.txt; [ -f "$NOTES" ] || echo "VOLTAGE EDU AI $TAG" > "$NOTES"
             gh release create "$TAG" VOLTAGE-EDU-AI.apk update.json --title "VOLTAGE EDU AI $TAG" --notes-file "$NOTES" --latest
