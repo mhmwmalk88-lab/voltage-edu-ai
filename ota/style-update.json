@@ -1,0 +1,9 @@
+{
+  "version": "1.0.1",
+  "version_code": 0,
+  "css_url": "",
+  "sha256": "",
+  "size_bytes": 0,
+  "notes": "تم إيقاف قناة CSS القديمة؛ يلزم نشر ملف CSS جديد مع بصمة وحجم مطابقين قبل تفعيلها.",
+  "enabled": false
+}

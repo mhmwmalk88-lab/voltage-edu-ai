@@ -1,0 +1,9 @@
+{
+  "version": "1.0.1",
+  "version_code": 0,
+  "bundle_url": "",
+  "sha256": "",
+  "size_bytes": 0,
+  "notes": "تم إيقاف قناة OTA القديمة؛ الحزمة 1.0.1 قديمة ولا يجب عرضها كتحديث.",
+  "enabled": false
+}

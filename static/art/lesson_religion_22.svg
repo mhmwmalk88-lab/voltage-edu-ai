@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200"><defs>
+<linearGradient id="gc200eb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00e6a8"/><stop offset="1" stop-color="#0a7ea4"/></linearGradient>
+<radialGradient id="sc200eb" cx=".3" cy=".2" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<rect width="240" height="200" rx="26" fill="url(#gc200eb)"/><rect width="240" height="200" rx="26" fill="url(#sc200eb)"/>
+<circle cx="28" cy="30" r="5" fill="#fff" opacity=".5"/><circle cx="212" cy="40" r="3.5" fill="#fff" opacity=".6"/><circle cx="205" cy="165" r="6" fill="#fff" opacity=".35"/>
+<path d="M120 36q-48 6-48 56t48 56q-26-8-34-34t8-44 26-34z" fill="#ffe28a"/><circle cx="148" cy="62" r="8" fill="#fff"/><path d="M60 156h120" stroke="#fff" stroke-width="7" stroke-linecap="round"/><path d="M84 156v-24q0-18 14-18t14 18v24M128 156v-30h28v30" fill="#fff" opacity=".85"/><circle cx="198" cy="32" r="22" fill="#fff"/><text x="198" y="41" text-anchor="middle" font-family="Arial" font-weight="900" font-size="26" fill="#0a7ea4">22</text></svg>
